@@ -61,6 +61,32 @@ class _WindStreak {
   });
 }
 
+class _StarParticle {
+  final double leftFraction;
+  final double topFraction;
+  final double size;
+  final double phaseSeconds;
+  final double periodSeconds;
+
+  const _StarParticle({
+    required this.leftFraction,
+    required this.topFraction,
+    required this.size,
+    required this.phaseSeconds,
+    required this.periodSeconds,
+  });
+}
+
+final List<_StarParticle> _kStarParticles = List.generate(26, (i) {
+  return _StarParticle(
+    leftFraction: ((i * 17.3 + 7.0) % 94.0 + 3.0) / 100.0,
+    topFraction: ((i * 11.7 + 4.0) % 58.0 + 4.0) / 100.0,
+    size: 1.3 + (i % 3) * 0.65,
+    phaseSeconds: (i * 0.43) % 4.0,
+    periodSeconds: 3.2 + (i % 4) * 0.85,
+  );
+});
+
 /// Web'deki sabit deterministik parçacık dizileriyle birebir uyumlu listeler
 final List<_RainParticle> _kRainParticles = List.generate(42, (i) {
   return _RainParticle(
@@ -254,6 +280,11 @@ class _WeatherAnimatedBackgroundState extends State<WeatherAnimatedBackground>
                   final crossFade =
                       (delta / _crossFadeDurationSec).clamp(0.0, 1.0);
 
+                  final hasLockedData = widget.lockedWeatherStatus != null &&
+                      widget.lockedWeatherStatus!.trim().isNotEmpty;
+                  // Veri gelmeden önceki önizleme döngüsünde gece varyantı gösterilmez; yalnızca gerçek veriden gelir.
+                  final effectiveIsNight = hasLockedData && widget.isNight;
+
                   return CustomPaint(
                     painter: _WeatherAtmospherePainter(
                       previousCategory: _previousCategory,
@@ -261,7 +292,7 @@ class _WeatherAnimatedBackgroundState extends State<WeatherAnimatedBackground>
                       crossFadeProgress: Curves.easeInOut.transform(crossFade),
                       elapsedSeconds: nowSec,
                       isDark: ow.isDark,
-                      isNight: widget.isNight,
+                      isNight: effectiveIsNight,
                       lowPerformance: widget.lowPerformanceMode,
                     ),
                   );
@@ -329,7 +360,7 @@ class _WeatherAtmospherePainter extends CustomPainter {
     // Mermer estetiğini bozmamak için atmosfer tinti %8-15 aralığında tutulur
     final spec = WeatherAccentSpec.forCategory(category);
     final tintColor = spec.tintFor(isNight: isNight);
-    final tintOpacity = (isDark ? (isNight ? 0.15 : 0.13) : 0.10) * masterAlpha;
+    final tintOpacity = (isDark ? (isNight ? 0.18 : 0.13) : (isNight ? 0.14 : 0.10)) * masterAlpha;
 
     final washPaint = Paint()
       ..shader = LinearGradient(
@@ -337,12 +368,28 @@ class _WeatherAtmospherePainter extends CustomPainter {
         end: Alignment.bottomRight,
         colors: [
           tintColor.withOpacity(tintOpacity),
-          spec.accent.withOpacity(tintOpacity * 0.55),
+          spec.accent.withOpacity(tintOpacity * (isNight ? 0.35 : 0.55)),
           Colors.transparent,
         ],
         stops: const [0.0, 0.52, 1.0],
       ).createShader(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, washPaint);
+
+    // Gece verisi geldiğinde tüm kategorilerde arka plan tonunu hafifçe koyulaştır
+    if (isNight) {
+      final nightDepthPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF0B1026).withOpacity((isDark ? 0.36 : 0.18) * masterAlpha),
+            const Color(0xFF151C36).withOpacity((isDark ? 0.22 : 0.10) * masterAlpha),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.65, 1.0],
+        ).createShader(Offset.zero & size);
+      canvas.drawRect(Offset.zero & size, nightDepthPaint);
+    }
 
     // Parçacık adım katsayısı (düşük performansta parçacık sayısını yarıya indirir)
     final step = lowPerformance ? 2 : 1;
@@ -369,7 +416,9 @@ class _WeatherAtmospherePainter extends CustomPainter {
     }
   }
 
-  /// 1. GÜNEŞLİ: Sağ üstte nefes alan (sunPulse 5s & 7s) sıcak amber/altın hale
+  /// 1. GÜNEŞLİ / AÇIK GECE:
+  /// - Gündüz (`isNight == false`): Sağ üstte nefes alan sıcak amber/altın güneş halesi
+  /// - Gece (`isNight == true`): Koyu gece tonu, soluk ay ve hafif yıldız parıltısı
   void _paintSunny(
     Canvas canvas,
     Size size,
@@ -379,13 +428,65 @@ class _WeatherAtmospherePainter extends CustomPainter {
     final pulse5 = 1.0 + 0.10 * math.sin((elapsedSeconds / 5.0) * 2 * math.pi);
     final pulse7 = 1.0 + 0.08 * math.cos((elapsedSeconds / 7.0) * 2 * math.pi);
 
+    if (isNight) {
+      final moonCenter = Offset(size.width * 0.85, size.height * 0.11);
+      final haloRadius = size.shortestSide * 0.42 * pulse5;
+      final moonDiscRadius = size.shortestSide * 0.075;
+
+      // Soluk ay halesi
+      final lunarHalo = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF94A3B8).withOpacity((isDark ? 0.24 : 0.18) * masterAlpha),
+            const Color(0xFF312E81).withOpacity((isDark ? 0.14 : 0.10) * masterAlpha),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.52, 1.0],
+        ).createShader(Rect.fromCircle(center: moonCenter, radius: haloRadius));
+      canvas.drawCircle(moonCenter, haloRadius, lunarHalo);
+
+      // Soluk ay diski (hilal/dolunay yumuşak parıltısı)
+      final moonGlow = Paint()
+        ..color = const Color(0xFFE2E8F0)
+            .withOpacity((isDark ? 0.34 : 0.26) * pulse7 * masterAlpha)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
+      canvas.drawCircle(moonCenter, moonDiscRadius * 1.35, moonGlow);
+
+      final moonDiscPaint = Paint()
+        ..color = const Color(0xFFE2E8F0)
+            .withOpacity((isDark ? 0.52 : 0.38) * masterAlpha);
+      canvas.drawCircle(moonCenter, moonDiscRadius, moonDiscPaint);
+
+      // Hafif yıldız parıltıları
+      final starStep = lowPerformance ? 2 : 1;
+      final starPaint = Paint();
+      for (int i = 0; i < _kStarParticles.length; i += starStep) {
+        final star = _kStarParticles[i];
+        final twinkle = 0.5 +
+            0.5 *
+                math.sin(
+                  ((elapsedSeconds + star.phaseSeconds) / star.periodSeconds) *
+                      2 *
+                      math.pi,
+                );
+        final starAlpha =
+            ((0.14 + 0.44 * twinkle) * (isDark ? 0.85 : 0.55) * masterAlpha)
+                .clamp(0.0, 1.0);
+        starPaint.color = const Color(0xFFE2E8F0).withOpacity(starAlpha);
+        final pos = Offset(
+          star.leftFraction * size.width,
+          star.topFraction * size.height,
+        );
+        canvas.drawCircle(pos, star.size, starPaint);
+      }
+      return;
+    }
+
     final center = Offset(size.width * 0.88, size.height * 0.08);
     final outerRadius = size.shortestSide * 0.52 * pulse5;
     final innerRadius = size.shortestSide * 0.24 * pulse7;
 
-    final coreColor = isNight
-        ? const Color(0xFF818CF8)
-        : (isDark ? const Color(0xFFE8B86D) : const Color(0xFFD99B42));
+    final coreColor = isDark ? const Color(0xFFE8B86D) : const Color(0xFFD99B42);
 
     final outerGlow = Paint()
       ..shader = RadialGradient(

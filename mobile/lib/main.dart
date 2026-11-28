@@ -40,6 +40,8 @@ class _OptiWearAppState extends State<OptiWearApp> {
   // Sistem temasını takip eder (Carrara Açık / Oniks Koyu), ayrıca çekmeceden değiştirilebilir
   ThemeMode _themeMode = ThemeMode.system;
   WeatherCategory _activeWeatherCategory = WeatherCategory.sunny;
+  // Gece varyantı yalnızca gerçek API verisinden (is_day == false) geldiğinde aktif olur
+  bool _isNightFromApi = false;
   bool _lowPerformanceMode = false;
 
   @override
@@ -58,11 +60,6 @@ class _OptiWearAppState extends State<OptiWearApp> {
       await LocalNotificationService.instance.init();
       await WeatherAlertWorker.initializeAndSchedule();
     } catch (_) {}
-  }
-
-  bool get _isNightHours {
-    final hour = DateTime.now().hour;
-    return hour < 6 || hour >= 19;
   }
 
   String _userOnboardingIdentifier(Map<String, dynamic> user) {
@@ -115,16 +112,20 @@ class _OptiWearAppState extends State<OptiWearApp> {
     }
   }
 
-  void _handleWeatherStatusChanged(String? status) {
+  void _handleWeatherStatusChanged(String? status, {bool isNight = false}) {
     final next = WeatherCategory.fromStatus(status);
-    if (next != _activeWeatherCategory && mounted) {
-      setState(() => _activeWeatherCategory = next);
+    if ((next != _activeWeatherCategory || isNight != _isNightFromApi) &&
+        mounted) {
+      setState(() {
+        _activeWeatherCategory = next;
+        _isNightFromApi = isNight;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isNight = _isNightHours;
+    final isNight = _isNightFromApi;
     final lightMarble = OptiWearTheme.carrara(
       category: _activeWeatherCategory,
       isNight: isNight,
@@ -687,7 +688,7 @@ class RoutineDashboardScreen extends StatefulWidget {
   final bool lowPerformanceMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final ValueChanged<bool> onLowPerformanceChanged;
-  final ValueChanged<String?> onWeatherStatusChanged;
+  final void Function(String? status, {bool isNight}) onWeatherStatusChanged;
   final ValueChanged<Map<String, dynamic>> onUserUpdated;
   final VoidCallback onLogout;
 
@@ -714,8 +715,9 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _selectedTabIndex = 0;
 
-  // Arka plan animasyonunu kilitleyen son hava durumu (`hava_durumu_durumu`)
+  // Arka plan animasyonunu kilitleyen son hava durumu (`hava_durumu_durumu`) ve gece/gündüz bilgisi
   String? _lockedWeatherStatus;
+  bool _lockedIsNight = false;
 
   // Sekme 1: Kombin & Rutinlerim
   late GlobalLocationSelection _homeLocation;
@@ -825,10 +827,33 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
     super.dispose();
   }
 
-  void _lockWeatherThemeFromStatus(String? status) {
+  void _lockWeatherThemeFromStatus(String? status, {dynamic isDayRaw}) {
     if (status == null || status.trim().isEmpty) return;
-    setState(() => _lockedWeatherStatus = status.trim());
-    widget.onWeatherStatusChanged(status.trim());
+    final bool isNightVal = isDayRaw == false ||
+        isDayRaw?.toString().trim().toLowerCase() == 'false' ||
+        isDayRaw == 0;
+    setState(() {
+      _lockedWeatherStatus = status.trim();
+      _lockedIsNight = isNightVal;
+    });
+    widget.onWeatherStatusChanged(status.trim(), isNight: isNightVal);
+  }
+
+  String _resolveWeatherDisplayLabel(Map<String, dynamic> data) {
+    final etiket = data['hava_durumu_etiketi']?.toString().trim();
+    if (etiket != null && etiket.isNotEmpty) {
+      return etiket;
+    }
+    final status = (data['hava_durumu_durumu'] ?? '').toString().trim();
+    final isDayRaw = data['is_day'];
+    final isNightVal = isDayRaw == false ||
+        isDayRaw?.toString().trim().toLowerCase() == 'false' ||
+        isDayRaw == 0;
+    if (status == 'Güneşli' && isNightVal) {
+      final wmo = (data['wmo_kodu'] as num?)?.toInt() ?? 0;
+      return (wmo == 2 || wmo == 3) ? 'Bulutlu Gece' : 'Açık Gece';
+    }
+    return status;
   }
 
   void _syncDefaultLocationFromUser(Map<String, dynamic> userMap) {
@@ -988,7 +1013,10 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
       );
       if (mounted) {
         setState(() => _quickWeatherResult = res);
-        _lockWeatherThemeFromStatus(res['hava_durumu_durumu']?.toString());
+        _lockWeatherThemeFromStatus(
+          res['hava_durumu_durumu']?.toString(),
+          isDayRaw: res['is_day'],
+        );
       }
     } catch (_) {
       if (mounted) {
@@ -1129,14 +1157,15 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
           _customRoutines.first['notification_message']?.toString() ?? '';
       if (lastMsg.trim().isNotEmpty) return _shortenTo34Sentences(lastMsg);
     }
+    final timeReference = _lockedIsNight ? 'bu gece' : 'bugün';
     if (_sweating == 'Evet') {
       return '${_homeLocation.displayName} konumundaki anlık hissedilen sıcaklığa '
-          'göre bugün terlememek için pamuklu yerine çabuk kuruyan bir iç kat tercih etmelisin. '
+          'göre $timeReference terlememek için pamuklu yerine çabuk kuruyan bir iç kat tercih etmelisin. '
           'Üzerine kolayca çıkarıp giyebileceğin fermuarlı bir orta kat almanı öneririm. '
           'Dışarı çıkarken rüzgar ve sıcaklık değişimine karşı koruyucu dış katını yanında bulundur.';
     }
     return '${_homeLocation.displayName} konumundaki anlık hissedilen sıcaklığa '
-        'göre bugün seni sıcak tutacak rahat bir iç kat ve orta kat tercih edebilirsin. '
+        'göre $timeReference seni sıcak tutacak rahat bir iç kat ve orta kat tercih edebilirsin. '
         'Dışarı çıkarken rüzgar ve sıcaklık değişimine karşı koruyucu dış katını yanında bulundur.';
   }
 
@@ -1283,7 +1312,10 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
           _statusMessage =
               '✓ Seçilen konum ve fiziksel profiliniz için kombin önerisi hazırlandı.';
         });
-        _lockWeatherThemeFromStatus(res['hava_durumu_durumu']?.toString());
+        _lockWeatherThemeFromStatus(
+          res['hava_durumu_durumu']?.toString(),
+          isDayRaw: res['is_day'],
+        );
       }
     } catch (_) {
       setState(() => _statusMessage = 'Kombin önerisi alınırken hata oluştu.');
@@ -1415,12 +1447,14 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
                 const SizedBox(height: 8),
                 Chip(
                   avatar: Icon(
-                    Icons.wb_twilight_rounded,
+                    (_quickWeatherResult!['is_day'] == false)
+                        ? Icons.nights_stay_rounded
+                        : Icons.wb_twilight_rounded,
                     size: 16,
                     color: ow.effectiveAccent,
                   ),
                   label: Text(
-                    '${_quickWeatherResult!['hava_durumu_durumu']} (WMO: ${_quickWeatherResult!['wmo_kodu']})',
+                    '${_resolveWeatherDisplayLabel(_quickWeatherResult!)}${_quickWeatherResult!['yerel_saat'] != null ? ' • ${_quickWeatherResult!['yerel_saat']}' : ''} (WMO: ${_quickWeatherResult!['wmo_kodu']})',
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -1903,7 +1937,7 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
                           spacing: 6,
                           children: [
                             Text(
-                              '${_morningBriefResult!['sehir']} • ${_morningBriefResult!['hava_durumu_durumu']}',
+                              '${_morningBriefResult!['sehir']} • ${_resolveWeatherDisplayLabel(_morningBriefResult!)}${_morningBriefResult!['yerel_saat'] != null ? ' (${_morningBriefResult!['yerel_saat']})' : ''}',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 color: ow.textPrimary,
@@ -2555,11 +2589,11 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
       ),
       body: WeatherAnimatedBackground(
         lockedWeatherStatus: _lockedWeatherStatus,
-        isNight: ow.isNight,
+        isNight: _lockedWeatherStatus != null ? _lockedIsNight : false,
         lowPerformanceMode: widget.lowPerformanceMode,
         onActiveCategoryChanged: (cat) {
           if (_lockedWeatherStatus == null) {
-            widget.onWeatherStatusChanged(cat.label);
+            widget.onWeatherStatusChanged(cat.label, isNight: false);
           }
         },
         child: pages[_selectedTabIndex],

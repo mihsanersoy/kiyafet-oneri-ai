@@ -104,14 +104,18 @@ SYSTEM_INSTRUCTION = (
     "(örn: 'Daha önce bu havada yürürken kalın montla terlediğin için bugün...').\n"
     "   - Kayıtlı geçmiş deneyim YOKSA 'Henüz deneyim kaydın yok' veya 'Geçmiş verin bulunmuyor' gibi eksikliği belirten bir cümle KESİNLİKLE kurma; "
     "doğrudan hava durumuna ve fiziksel profiline göre önerini yap.\n"
-    "3. Ayakkabı ve Ekipman Kuralı: Son cümlende mutlaka o günkü hava olayına uygun ayakkabı ve ekipmanı somut olarak belirt:\n"
+    "3. Ayakkabı ve Ekipman Kuralı: Son cümlende mutlaka o günkü hava olayına ve gün dilimine uygun ayakkabı ve ekipmanı somut olarak belirt:\n"
     "   - Yağmurlu havada: Şemsiye (rüzgar çok sertse şemsiye yerine kapüşonlu su geçirmez yağmurluk) ve su geçirmez bot veya ayakkabı.\n"
     "   - Karlı veya buzlanma riskli havada: Kaymaz tabanlı su geçirmez kışlık bot, sıcak tutan çorap, bere, eldiven ve boyunluk.\n"
     "   - Soğuk / Ayaz (5°C altı) havada: Soğuğu tabandan kesen kalın tabanlı bot, bere, eldiven ve atkı/boyunluk.\n"
     "   - Rüzgarlı (20+ km/s) havada: Rüzgarı kesen kapüşonlu rüzgarlık ve boyunluk.\n"
     "   - Dolu / Fırtına durumunda: Sağlam kapüşonlu su geçirmez mont ve su geçirmez bot.\n"
-    "   - Güneşli / Açık veya Sıcak havada: Güneş gözlüğü, şapka ve hava alan rahat yürüyüş ayakkabısı.\n"
-    "4. Dil, Üslup ve Yasaklı Terimler (ÇOK ÖNEMLİ):\n"
+    "   - Güneşli / Açık veya Sıcak havada (YALNIZCA GÜNDÜZ vakti geçerlidir): Güneş gözlüğü, şapka ve hava alan rahat yürüyüş ayakkabısı.\n"
+    "   - Açık Gece / Bulutlu Gece durumunda (GECE vakti): 'güneş', 'güneşli', 'güneş gözlüğü' ve 'güneş şapkası' ifadelerini KESİNLİKLE KULLANMA; gece serinliğine uygun dış kat ve rahat yürüyüş ayakkabısı veya mevsimlik bot öner.\n"
+    "4. Zaman ve Gece/Gündüz Farkındalığı Kuralı:\n"
+    "   - Sana verilen yerel saati ve gün dilimini (sabah, öğleden sonra, akşam, gece) doğrudan kullan; saati kendin tahmin etme veya varsayma.\n"
+    "   - Vakit gece olduğunda gökyüzü açık olsa bile 'güneş', 'güneşli', 'güneş gözlüğü' kelimelerini KESİNLİKLE kullanma.\n"
+    "5. Dil, Üslup ve Yasaklı Terimler (ÇOK ÖNEMLİ):\n"
     "   - Bir arkadaşın anlatacağı kadar doğal, samimi ve sade bir Türkçe ('sen' dili) kullan.\n"
     "   - Yanıtında 'soğan', 'soğan sistemi', 'layering', '3-layering', 'wind-chill', 'bazal ısı üretimi', 'VKE', 'BMI', "
     "'termal konfor', 'mikro-lokasyon', 'waterproof', 'Gore-Tex', 'Vibram', 'hardshell', 'softshell', 'windstopper', 'mesh' "
@@ -170,6 +174,69 @@ def map_wmo_weather_code(wmo_code: int, temp: float, wind_speed: float) -> str:
 
     # 0, 1: Açık / Az bulutlu ve ılık/sıcak
     return "Güneşli"
+
+
+def format_weather_display_label(weather_status: str, wmo_code: int, is_day: bool) -> str:
+    """
+    6 kategorili hava_durumu_durumu alanını değiştirmeden, kullanıcı arayüzünde ve
+    öneri motorunda gösterilecek gece/gündüz duyarlı etiketi (hava_durumu_etiketi) döner.
+    Kural:
+    - Kategori 'Güneşli' ve gece (is_day == False) ise:
+      * WMO 0 veya 1 -> 'Açık Gece'
+      * WMO 2 veya 3 -> 'Bulutlu Gece'
+    - Gündüz veya diğer kategorilerde mevcut kategori adı korunur.
+    """
+    if weather_status == "Güneşli" and not is_day:
+        if wmo_code in (0, 1):
+            return "Açık Gece"
+        if wmo_code in (2, 3):
+            return "Bulutlu Gece"
+        return "Açık Gece"
+    return weather_status
+
+
+def _resolve_local_time_and_period(
+    current_time_str: Optional[str] = None,
+    utc_offset_seconds: Optional[int] = None,
+    lon: Optional[float] = None,
+) -> tuple[str, str]:
+    """
+    Sunucu (UTC) saatini doğrudan kullanmak yerine Open-Meteo'nun timezone=auto
+    ile döndürdüğü yerel zaman / utc_offset_seconds (veya boylam ofseti) üzerinden
+    konumun yerel saatini (HH:MM) ve gün dilimini (sabah, öğleden sonra, akşam, gece) hesaplar.
+    """
+    local_hour = 12
+    yerel_saat = "12:00"
+
+    if utc_offset_seconds is not None:
+        local_dt = datetime.utcnow() + timedelta(seconds=int(utc_offset_seconds))
+        yerel_saat = local_dt.strftime("%H:%M")
+        local_hour = local_dt.hour
+    elif current_time_str and "T" in str(current_time_str):
+        try:
+            time_part = str(current_time_str).split("T", 1)[1][:5]
+            parts = time_part.split(":")
+            local_hour = int(parts[0]) % 24
+            local_min = int(parts[1]) % 60
+            yerel_saat = f"{local_hour:02d}:{local_min:02d}"
+        except Exception:
+            pass
+    else:
+        approx_offset_sec = int(round((float(lon) if lon is not None else 32.85) / 15.0) * 3600)
+        local_dt = datetime.utcnow() + timedelta(seconds=approx_offset_sec)
+        yerel_saat = local_dt.strftime("%H:%M")
+        local_hour = local_dt.hour
+
+    if 5 <= local_hour < 12:
+        gun_dilimi = "sabah"
+    elif 12 <= local_hour < 17:
+        gun_dilimi = "öğleden sonra"
+    elif 17 <= local_hour < 21:
+        gun_dilimi = "akşam"
+    else:
+        gun_dilimi = "gece"
+
+    return yerel_saat, gun_dilimi
 
 
 # ==========================================
@@ -564,6 +631,10 @@ class RecommendationResponse(BaseModel):
     ruzgar_hizi: float
     wmo_kodu: int
     hava_durumu_durumu: str
+    is_day: Optional[bool] = None
+    yerel_saat: Optional[str] = None
+    gun_dilimi: Optional[str] = None
+    hava_durumu_etiketi: Optional[str] = None
     vke: float
     kullanilan_senaryo_sayisi: int
     oneri: str
@@ -576,6 +647,10 @@ class CurrentWeatherResponse(BaseModel):
     ruzgar_hizi: float
     wmo_kodu: int
     hava_durumu_durumu: str
+    is_day: Optional[bool] = None
+    yerel_saat: Optional[str] = None
+    gun_dilimi: Optional[str] = None
+    hava_durumu_etiketi: Optional[str] = None
 
 
 class HourlyAlertResponse(BaseModel):
@@ -720,9 +795,11 @@ async def _fetch_fallback_weather_by_coords(
                 else:
                     wmo_code = 0
 
-                hour_now = datetime.utcnow().hour + 3
-                is_day = 6 <= (hour_now % 24) < 19
+                yerel_saat, gun_dilimi = _resolve_local_time_and_period(lon=lon)
+                local_h = int(yerel_saat.split(":")[0])
+                is_day = ("_day" in sym) if ("_day" in sym or "_night" in sym) else (6 <= local_h < 19)
                 weather_status = map_wmo_weather_code(wmo_code, temp, wind_speed)
+                hava_durumu_etiketi = format_weather_display_label(weather_status, wmo_code, is_day)
                 return {
                     "resolved_city": resolved_label,
                     "temp": temp,
@@ -732,6 +809,9 @@ async def _fetch_fallback_weather_by_coords(
                     "humidity": humidity,
                     "precipitation": precip,
                     "is_day": is_day,
+                    "yerel_saat": yerel_saat,
+                    "gun_dilimi": gun_dilimi,
+                    "hava_durumu_etiketi": hava_durumu_etiketi,
                     "wmo_code": wmo_code,
                     "weather_status": weather_status,
                 }
@@ -755,8 +835,16 @@ async def _fetch_fallback_weather_by_coords(
             humidity = int(round(float(main_b.get("humidity", 55.0))))
             wind_speed = round(float(wind_b.get("speed", 2.5)) * 3.6, 1)
             owm_id = int(weather_arr[0].get("id", 800))
+            owm_icon = str(weather_arr[0].get("icon", "01d"))
+            tz_offset = d.get("timezone")
+            yerel_saat, gun_dilimi = _resolve_local_time_and_period(
+                utc_offset_seconds=int(tz_offset) if tz_offset is not None else None,
+                lon=lon,
+            )
+            is_day = not owm_icon.endswith("n")
             wmo_code = _map_openweather_id_to_wmo(owm_id)
             weather_status = map_wmo_weather_code(wmo_code, temp, wind_speed)
+            hava_durumu_etiketi = format_weather_display_label(weather_status, wmo_code, is_day)
             return {
                 "resolved_city": resolved_label,
                 "temp": temp,
@@ -765,7 +853,10 @@ async def _fetch_fallback_weather_by_coords(
                 "wind_gusts": wind_speed,
                 "humidity": humidity,
                 "precipitation": 1.0 if wmo_code in (53, 63, 95) else 0.0,
-                "is_day": True,
+                "is_day": is_day,
+                "yerel_saat": yerel_saat,
+                "gun_dilimi": gun_dilimi,
+                "hava_durumu_etiketi": hava_durumu_etiketi,
                 "wmo_code": wmo_code,
                 "weather_status": weather_status,
             }
@@ -773,6 +864,9 @@ async def _fetch_fallback_weather_by_coords(
         pass
 
     # 3. Güvenli Varsayılan
+    yerel_saat, gun_dilimi = _resolve_local_time_and_period(lon=lon)
+    local_h = int(yerel_saat.split(":")[0])
+    is_day_default = 6 <= local_h < 19
     return {
         "resolved_city": resolved_label,
         "temp": 14.0,
@@ -781,7 +875,10 @@ async def _fetch_fallback_weather_by_coords(
         "wind_gusts": 15.0,
         "humidity": 60,
         "precipitation": 0.0,
-        "is_day": True,
+        "is_day": is_day_default,
+        "yerel_saat": yerel_saat,
+        "gun_dilimi": gun_dilimi,
+        "hava_durumu_etiketi": format_weather_display_label("Güneşli", 1, is_day_default),
         "wmo_code": 1,
         "weather_status": "Güneşli",
     }
@@ -896,9 +993,16 @@ async def fetch_weather_data(
             if cached_entry and (now_ts - cached_entry["ts"]) < _WEATHER_CACHE_TTL_SECONDS:
                 cached_data = dict(cached_entry["data"])
                 cached_data["resolved_city"] = resolved_label
+                if "utc_offset_seconds" in cached_data:
+                    yerel_saat, gun_dilimi = _resolve_local_time_and_period(
+                        utc_offset_seconds=cached_data["utc_offset_seconds"],
+                        lon=float(lon),
+                    )
+                    cached_data["yerel_saat"] = yerel_saat
+                    cached_data["gun_dilimi"] = gun_dilimi
                 return cached_data
 
-            # Open-Meteo'dan Sıcaklık, Hissedilen Sıcaklık, Rüzgar, Nem, Yağış ve WMO weather_code çek
+            # Open-Meteo'dan Sıcaklık, Hissedilen Sıcaklık, Rüzgar, Nem, Yağış, WMO weather_code ve Yerel Zaman çek
             weather_url = "https://api.open-meteo.com/v1/forecast"
             weather_params = {
                 "latitude": lat,
@@ -907,6 +1011,7 @@ async def fetch_weather_data(
                     "temperature_2m,apparent_temperature,wind_speed_10m,"
                     "wind_gusts_10m,relative_humidity_2m,precipitation,weather_code,is_day"
                 ),
+                "timezone": "auto",
             }
             weather_res = await client.get(weather_url, params=weather_params)
             if weather_res.status_code != 200:
@@ -943,6 +1048,13 @@ async def fetch_weather_data(
                 current.get("weather_code", current.get("weathercode", 0))
             )
             weather_status = map_wmo_weather_code(wmo_code, temp, wind_speed)
+            utc_offset_seconds = weather_data.get("utc_offset_seconds")
+            yerel_saat, gun_dilimi = _resolve_local_time_and_period(
+                current_time_str=current.get("time"),
+                utc_offset_seconds=int(utc_offset_seconds) if utc_offset_seconds is not None else None,
+                lon=float(lon),
+            )
+            hava_durumu_etiketi = format_weather_display_label(weather_status, wmo_code, is_day)
 
             result_dict = {
                 "resolved_city": resolved_label,
@@ -953,6 +1065,10 @@ async def fetch_weather_data(
                 "humidity": humidity,
                 "precipitation": precipitation,
                 "is_day": is_day,
+                "yerel_saat": yerel_saat,
+                "gun_dilimi": gun_dilimi,
+                "hava_durumu_etiketi": hava_durumu_etiketi,
+                "utc_offset_seconds": utc_offset_seconds,
                 "wmo_code": wmo_code,
                 "weather_status": weather_status,
             }
@@ -1046,16 +1162,22 @@ def _build_mandatory_equipment_advice(
     elif 5.0 < feels_like <= 13.0 and not any("bot" in e.lower() or "ayakkabı" in e.lower() for e in equipments):
         equipments.append("Ayakkabı olarak soğuktan koruyan mevsimlik bot veya kapalı yürüyüş ayakkabısı")
 
-    # 4. Güneşli / Açık / Sıcak Hava Ekipmanları
+    # 4. Güneşli / Açık / Sıcak Hava Ekipmanları (Güneş gözlüğü ve şapka YALNIZCA gündüz önerilir)
     if weather_status == "Güneşli" and precipitation == 0.0:
-        if is_day and feels_like >= 12.0:
-            equipments.append("Güneş gözlüğü")
-        if feels_like >= 23.0:
-            equipments.append(
-                "Güneşten koruyan şapka, hava alan hafif yürüyüş ayakkabısı ve su matarası"
-            )
-        elif feels_like > 13.0 and not any("ayakkabı" in e.lower() or "bot" in e.lower() for e in equipments):
-            equipments.append("Ayakkabı olarak ayağı terletmeyen hava alan rahat yürüyüş ayakkabısı")
+        if is_day:
+            if feels_like >= 12.0:
+                equipments.append("Güneş gözlüğü")
+            if feels_like >= 23.0:
+                equipments.append(
+                    "Güneşten koruyan şapka, hava alan hafif yürüyüş ayakkabısı ve su matarası"
+                )
+            elif feels_like > 13.0 and not any("ayakkabı" in e.lower() or "bot" in e.lower() for e in equipments):
+                equipments.append("Ayakkabı olarak ayağı terletmeyen hava alan rahat yürüyüş ayakkabısı")
+        else:
+            if feels_like <= 14.0 and not any("ayakkabı" in e.lower() or "bot" in e.lower() for e in equipments):
+                equipments.append("Gece serinliğine karşı kapalı rahat yürüyüş ayakkabısı ve koruyucu dış kat")
+            elif not any("ayakkabı" in e.lower() or "bot" in e.lower() for e in equipments):
+                equipments.append("Gece yürüyüşüne uygun rahat ayakkabı ve esintiye karşı hafif bir dış kat")
 
     # 5. Yüksek Nem Uyarısı
     if humidity >= 75 and feels_like >= 15.0:
@@ -1064,7 +1186,10 @@ def _build_mandatory_equipment_advice(
         )
 
     if not equipments:
-        equipments.append("Günlük yürüyüşe uygun rahat ayakkabı ve ani hava değişimine karşı hafif fermuarlı dış kat")
+        if is_day:
+            equipments.append("Günlük yürüyüşe uygun rahat ayakkabı ve ani hava değişimine karşı hafif fermuarlı dış kat")
+        else:
+            equipments.append("Gece serinliğine karşı fermuarlı koruyucu bir dış kat ve rahat yürüyüş ayakkabısı")
 
     return " | ".join(equipments)
 
@@ -1076,12 +1201,22 @@ def _build_local_fallback_recommendation(
     weather_status: str,
     terleme_metni: str,
     equipment_advice: str,
+    is_day: bool = True,
+    yerel_saat: Optional[str] = None,
+    gun_dilimi: Optional[str] = None,
+    hava_durumu_etiketi: Optional[str] = None,
 ) -> str:
     """
-    Gemini API'ye ulaşılamadığı durumlarda aynı sade dil kurallarıyla
-    4 cümlelik yerel kombin ve ekipman önerisi üretir.
+    Gemini API'ye ulaşılamadığı durumlarda aynı sade dil kurallarıyla ve
+    gece/gündüz farkındalığıyla 4 cümlelik yerel kombin ve ekipman önerisi üretir.
     """
-    first_sentence = f"Bugün {resolved_location} çevresinde hava {weather_status.lower()} ve hissedilen sıcaklık {feels_like}°C civarında."
+    display_label = (hava_durumu_etiketi or format_weather_display_label(weather_status, 0, is_day)).lower()
+    if not is_day:
+        period_str = (gun_dilimi or "gece").lower()
+        first_sentence = f"Bu {period_str} {resolved_location} çevresinde hava {display_label} ve hissedilen sıcaklık {feels_like}°C civarında."
+    else:
+        first_sentence = f"Bugün {resolved_location} çevresinde hava {display_label} ve hissedilen sıcaklık {feels_like}°C civarında."
+
     if terleme_metni == "Evet":
         second_sentence = "Hareket ettikçe çabuk terlediğin için iç katta pamuklu yerine nemi dışarı taşıyan, çabuk kuruyan sentetik veya merino yün bir tişört giy."
         if feels_like <= 10.0:
@@ -1094,10 +1229,17 @@ def _build_local_fallback_recommendation(
             third_sentence = "Dışarı çıkarken soğuğu ve rüzgarı geçirmeyen kalın bir mont tercih et."
         elif feels_like <= 14.0:
             second_sentence = "Serin havada üşümemek için uzun kollu rahat bir üst ve üzerine orta kalınlıkta bir hırka veya sweatshirt seçebilirsin."
-            third_sentence = "Dış katta rüzgarı ve serinliği kesen bir ceket veya mont seni gün boyu rahat ettirir."
+            if is_day:
+                third_sentence = "Dış katta rüzgarı ve serinliği kesen bir ceket veya mont seni gün boyu rahat ettirir."
+            else:
+                third_sentence = "Dış katta gece serinliğini ve esintiyi kesen bir ceket veya mont seni rahat ettirir."
         else:
-            second_sentence = "Ilıman havada gün boyu rahat etmek için hafif ve hava alan bir üst tercih edebilirsin."
-            third_sentence = "Akşam serinliğine karşı yanına ince bir dış kat alman yeterli olur."
+            if is_day:
+                second_sentence = "Ilıman havada gün boyu rahat etmek için hafif ve hava alan bir üst tercih edebilirsin."
+                third_sentence = "Akşam serinliğine karşı yanına ince bir dış kat alman yeterli olur."
+            else:
+                second_sentence = "Ilıman gece havasında rahat etmek için hafif ve hava alan bir üst tercih edebilirsin."
+                third_sentence = "Gece esintisine karşı yanına ince bir dış kat alman yeterli olur."
 
     fourth_sentence = f"Dışarı çıkarken {equipment_advice.split(' | ')[0].lower()} tercih etmeyi unutma."
     return f"{first_sentence} {second_sentence} {third_sentence} {fourth_sentence}"
@@ -1120,6 +1262,9 @@ async def generate_ai_recommendation(
     precipitation: float = 0.0,
     wind_gusts: Optional[float] = None,
     is_day: bool = True,
+    yerel_saat: Optional[str] = None,
+    gun_dilimi: Optional[str] = None,
+    hava_durumu_etiketi: Optional[str] = None,
 ) -> str:
     load_dotenv(override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -1132,6 +1277,13 @@ async def generate_ai_recommendation(
             if user_data.terleme_egilimi.strip().lower() in ("evet", "true", "1")
             else "Hayır"
         )
+
+    effective_label = hava_durumu_etiketi or format_weather_display_label(weather_status, wmo_code, is_day)
+    effective_saat = (yerel_saat or ("14:00" if is_day else "23:00")).strip()
+    if gun_dilimi and gun_dilimi.strip():
+        effective_period = gun_dilimi.strip()
+    else:
+        effective_period = "öğleden sonra" if is_day else "gece"
 
     equipment_advice = _build_mandatory_equipment_advice(
         weather_status=weather_status,
@@ -1152,6 +1304,10 @@ async def generate_ai_recommendation(
             weather_status=weather_status,
             terleme_metni=terleme_metni,
             equipment_advice=equipment_advice,
+            is_day=is_day,
+            yerel_saat=effective_saat,
+            gun_dilimi=effective_period,
+            hava_durumu_etiketi=effective_label,
         )
 
     if past_scenarios:
@@ -1161,8 +1317,8 @@ async def generate_ai_recommendation(
         hafiza_blogu = (
             f"Kullanıcının Geçmiş Deneyimleri:\n"
             f"{senaryo_listesi_metni}\n"
-            f"(Önemli: Yukarıdaki geçmiş deneyimleri bugünkü {feels_like}°C hissedilen sıcaklık, "
-            f"'{weather_status}' hava olayı ve {wind_speed} km/s rüzgar verisiyle kıyasla; önerinde "
+            f"(Önemli: Yukarıdaki geçmiş deneyimleri şu anki {feels_like}°C hissedilen sıcaklık, "
+            f"'{effective_label}' hava durumu ve {wind_speed} km/s rüzgar verisiyle kıyasla; önerinde "
             f"bu geçmiş deneyimlere doğal bir dille atıfta bulun.)\n\n"
         )
     else:
@@ -1183,18 +1339,32 @@ async def generate_ai_recommendation(
         )
 
     gust_str = f" (Rüzgar Hamlesi: {wind_gusts} km/s)" if wind_gusts is not None else ""
-    day_night_str = "Gündüz" if is_day else "Gece / Akşam"
+    zaman_bilgisi = f"{effective_period.capitalize()}, {effective_saat} yerel saat"
+
+    if is_day:
+        zaman_talimati = (
+            f"Konumda şu an vakit gündüz ({zaman_bilgisi}). "
+            f"Saati kendin tahmin etme; doğrudan verilen '{effective_period}' gün dilimini kullan."
+        )
+    else:
+        zaman_talimati = (
+            f"Konumda şu an vakit GECE/AKŞAM ({zaman_bilgisi}). "
+            f"Saati kendin tahmin etme; doğrudan verilen '{effective_period}' dilimini kullan. "
+            f"Gökyüzü açık olsa bile metinde 'güneş', 'güneşli', 'güneş gözlüğü', 'güneşten koruyan şapka' ifadelerini KESİNLİKLE KULLANMA; "
+            f"gece serinliğine uygun giyim ve aksesuar öner."
+        )
 
     user_prompt = (
         f"Kullanıcı ve Hava Verileri:\n"
         f"- Konum: {resolved_location}\n"
-        f"- Zaman Dilimi: {day_night_str}\n"
+        f"- Zaman: {zaman_bilgisi}\n"
         f"- Boy: {user_data.boy} cm | Kilo: {user_data.kilo} kg (İç analiz için VKE: {vke})\n"
         f"- Soğukta hareket edince çabuk terler mi?: {terleme_metni}\n"
-        f"- Anlık Hava Olayı: {weather_status}\n"
+        f"- Anlık Hava Durumu: {effective_label}\n"
         f"- Gerçek Sıcaklık: {temp}°C | Hissedilen Sıcaklık: {feels_like}°C\n"
         f"- Rüzgar Hızı: {wind_speed} km/s{gust_str}\n"
         f"- Nem: %{humidity} | Yağış: {precipitation} mm\n\n"
+        f"Zaman ve Gece/Gündüz Kuralı:\n- {zaman_talimati}\n\n"
         f"Terleme Stratejisi:\n- {terleme_talimati}\n\n"
         f"Önerilmesi Gereken Ayakkabı ve Ekipmanlar:\n"
         f"- {equipment_advice}\n\n"
@@ -1203,7 +1373,7 @@ async def generate_ai_recommendation(
         f"Her cümle kısa ve tek fikirli olsun. "
         f"Metinde 'soğan', 'soğan sistemi', 'layering', '3-layering', 'wind-chill', 'bazal ısı üretimi', 'VKE', 'BMI' gibi teknik veya yabancı kelimeler KESİNLİKLE geçmesin. "
         f"Geçmiş deneyim yoksa deneyim kaydı olmadığından hiç bahsetme. "
-        f"Son cümlende mutlaka bugünkü havaya uygun ayakkabı ve ekipman tavsiyesini belirt."
+        f"Son cümlende mutlaka bu saatteki havaya uygun ayakkabı ve ekipman tavsiyesini belirt."
     )
 
     payload = {
@@ -1271,6 +1441,10 @@ async def generate_ai_recommendation(
         weather_status=weather_status,
         terleme_metni=terleme_metni,
         equipment_advice=equipment_advice,
+        is_day=is_day,
+        yerel_saat=effective_saat,
+        gun_dilimi=effective_period,
+        hava_durumu_etiketi=effective_label,
     )
 
 
@@ -2042,6 +2216,9 @@ async def create_custom_routine(
             precipitation=weather.get("precipitation", 0.0),
             wind_gusts=weather.get("wind_gusts"),
             is_day=weather.get("is_day", True),
+            yerel_saat=weather.get("yerel_saat"),
+            gun_dilimi=weather.get("gun_dilimi"),
+            hava_durumu_etiketi=weather.get("hava_durumu_etiketi"),
         )
         ai_short_summary = _shorten_to_3_4_sentences(full_ai_text)
     except Exception:
@@ -2368,6 +2545,11 @@ async def get_recommendation(
     boy_metre = user_data.boy / 100.0
     vke = round(user_data.kilo / (boy_metre ** 2), 2)
 
+    is_day_val = bool(weather.get("is_day", True))
+    etiket_val = weather.get("hava_durumu_etiketi") or format_weather_display_label(
+        weather["weather_status"], weather["wmo_code"], is_day_val
+    )
+
     oneri_metni = await generate_ai_recommendation(
         user_data=user_data,
         resolved_location=weather["resolved_city"],
@@ -2381,7 +2563,10 @@ async def get_recommendation(
         humidity=weather.get("humidity", 55),
         precipitation=weather.get("precipitation", 0.0),
         wind_gusts=weather.get("wind_gusts"),
-        is_day=weather.get("is_day", True),
+        is_day=is_day_val,
+        yerel_saat=weather.get("yerel_saat"),
+        gun_dilimi=weather.get("gun_dilimi"),
+        hava_durumu_etiketi=etiket_val,
     )
 
     return RecommendationResponse(
@@ -2391,6 +2576,10 @@ async def get_recommendation(
         ruzgar_hizi=weather["wind_speed"],
         wmo_kodu=weather["wmo_code"],
         hava_durumu_durumu=weather["weather_status"],
+        is_day=is_day_val,
+        yerel_saat=weather.get("yerel_saat"),
+        gun_dilimi=weather.get("gun_dilimi"),
+        hava_durumu_etiketi=etiket_val,
         vke=vke,
         kullanilan_senaryo_sayisi=len(past_scenarios),
         oneri=oneri_metni,
@@ -2750,6 +2939,10 @@ async def get_current_weather_quick(
     rüzgar hızı, WMO kodu ve hava olayı) hızlıca döner.
     """
     weather = await fetch_weather_data(sehir=sehir, ilce=ilce, lat=lat, lon=lon)
+    is_day_val = bool(weather.get("is_day", True))
+    etiket_val = weather.get("hava_durumu_etiketi") or format_weather_display_label(
+        weather["weather_status"], weather["wmo_code"], is_day_val
+    )
     return CurrentWeatherResponse(
         sehir=weather["resolved_city"],
         sicaklik=weather["temp"],
@@ -2757,6 +2950,10 @@ async def get_current_weather_quick(
         ruzgar_hizi=weather["wind_speed"],
         wmo_kodu=weather["wmo_code"],
         hava_durumu_durumu=weather["weather_status"],
+        is_day=is_day_val,
+        yerel_saat=weather.get("yerel_saat"),
+        gun_dilimi=weather.get("gun_dilimi"),
+        hava_durumu_etiketi=etiket_val,
     )
 
 

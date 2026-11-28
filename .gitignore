@@ -4,6 +4,11 @@
 .env
 .env.*
 !.env.example
+*.jks
+*.keystore
+key.properties
+android/key.properties
+mobile/android/key.properties
 
 # ==========================================
 # Veritabanı Dosyaları (Lokal SQLite)

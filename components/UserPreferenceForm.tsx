@@ -58,6 +58,10 @@ export interface RecommendationResult {
   ruzgar_hizi: number;
   wmo_kodu: number;
   hava_durumu_durumu: WeatherTheme | string;
+  is_day?: boolean;
+  yerel_saat?: string;
+  gun_dilimi?: string;
+  hava_durumu_etiketi?: string;
   vke: number;
   kullanilan_senaryo_sayisi: number;
   oneri: string;
@@ -138,6 +142,26 @@ const WIND_STREAKS = Array.from({ length: 14 }, (_, i) => ({
   duration: 1.8 + ((i * 0.2) % 1.5),
   width: 120 + ((i * 25) % 180),
 }));
+
+const STAR_PARTICLES = Array.from({ length: 28 }, (_, i) => ({
+  left: ((i * 17.3 + 7) % 94) + 3,
+  top: ((i * 11.7 + 4) % 58) + 4,
+  size: 1.5 + (i % 3) * 0.85,
+  delay: (i * 0.41) % 3.5,
+  duration: 3.0 + (i % 4) * 0.85,
+}));
+
+const resolveWeatherDisplayLabel = (res: RecommendationResult): string => {
+  if (res.hava_durumu_etiketi && res.hava_durumu_etiketi.trim()) {
+    return res.hava_durumu_etiketi.trim();
+  }
+  if (res.hava_durumu_durumu === "Güneşli" && res.is_day === false) {
+    return res.wmo_kodu === 2 || res.wmo_kodu === 3
+      ? "Bulutlu Gece"
+      : "Açık Gece";
+  }
+  return String(res.hava_durumu_durumu);
+};
 
 export default function UserPreferenceForm() {
   const [formData, setFormData] = useState<UserPreferences>({
@@ -553,10 +577,19 @@ export default function UserPreferenceForm() {
     }
   };
 
+  const isNightFromRealData = Boolean(
+    lockedTheme && result && result.is_day === false
+  );
+  const lockedDisplayLabel =
+    lockedTheme && result ? resolveWeatherDisplayLabel(result) : currentTheme;
+
   return (
     <>
-      {/* Tam Ekran CSS Hava Olayı Animasyon Katmanı */}
-      <WeatherAnimatedBackground theme={currentTheme} />
+      {/* Tam Ekran CSS Hava Olayı Animasyon Katmanı (Önizleme döngüsünde gece varyantı gösterilmez) */}
+      <WeatherAnimatedBackground
+        theme={currentTheme}
+        isNight={isNightFromRealData}
+      />
 
       <div className="relative z-10 w-full max-w-2xl mx-auto space-y-6 my-4">
         {/* Üst Bilgi Çubuğu: Aktif Hava Olayı Animasyonu Göstergesi */}
@@ -567,7 +600,7 @@ export default function UserPreferenceForm() {
               {lockedTheme ? (
                 <>
                   Canlı Hava Durumu Arka Planı Kilitlendi:{" "}
-                  <strong className="text-sky-300">{currentTheme}</strong>
+                  <strong className="text-sky-300">{lockedDisplayLabel}</strong>
                 </>
               ) : (
                 <>
@@ -1117,6 +1150,7 @@ export default function UserPreferenceForm() {
               <div>
                 <span className="text-xs font-medium uppercase tracking-wider text-sky-300">
                   Canlı Hava Olayı & Termal Analiz
+                  {result.yerel_saat ? ` • ${result.yerel_saat}` : ""}
                 </span>
                 <h2 className="text-lg sm:text-xl font-bold tracking-tight mt-0.5">
                   {result.sehir}
@@ -1129,7 +1163,7 @@ export default function UserPreferenceForm() {
                     Durum
                   </span>
                   <span className="text-sm font-bold text-white">
-                    {result.hava_durumu_durumu}
+                    {resolveWeatherDisplayLabel(result)}
                   </span>
                 </div>
                 <div className="rounded-xl bg-white/10 px-3 py-1.5 text-center">
@@ -1193,7 +1227,13 @@ export default function UserPreferenceForm() {
 // ==========================================
 // 6 Farklı Kod Tabanlı CSS Hava Olayı Arka Plan Bileşeni
 // ==========================================
-function WeatherAnimatedBackground({ theme }: { theme: WeatherTheme }) {
+function WeatherAnimatedBackground({
+  theme,
+  isNight = false,
+}: {
+  theme: WeatherTheme;
+  isNight?: boolean;
+}) {
   return (
     <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none select-none transition-colors duration-1000">
       <style>{`
@@ -1227,6 +1267,10 @@ function WeatherAnimatedBackground({ theme }: { theme: WeatherTheme }) {
           0%, 100% { transform: scale(1); opacity: 0.85; }
           50% { transform: scale(1.12); opacity: 1; }
         }
+        @keyframes starTwinkle {
+          0%, 100% { opacity: 0.18; transform: scale(0.92); }
+          50% { opacity: 0.78; transform: scale(1.12); }
+        }
         @keyframes frostShimmer {
           0%, 100% { opacity: 0.25; transform: scale(1); }
           50% { opacity: 0.65; transform: scale(1.04); }
@@ -1237,21 +1281,58 @@ function WeatherAnimatedBackground({ theme }: { theme: WeatherTheme }) {
         }
       `}</style>
 
-      {/* 1. GÜNEŞLİ */}
+      {/* 1. GÜNEŞLİ (Gündüz: Güneş & Sıcak Tonlar | Gece: Koyu Gece Tonu, Soluk Ay & Yıldız Parıltısı) */}
       <div
-        className={`absolute inset-0 transition-opacity duration-1000 bg-gradient-to-br from-sky-500 via-amber-500/80 to-orange-700 ${
-          theme === "Güneşli" ? "opacity-100" : "opacity-0"
-        }`}
+        className={`absolute inset-0 transition-opacity duration-1000 ${
+          isNight
+            ? "bg-gradient-to-b from-slate-950 via-indigo-950/95 to-slate-900"
+            : "bg-gradient-to-br from-sky-500 via-amber-500/80 to-orange-700"
+        } ${theme === "Güneşli" ? "opacity-100" : "opacity-0"}`}
       >
-        <div
-          style={{ animation: "sunPulse 5s ease-in-out infinite" }}
-          className="absolute -top-20 -right-20 h-96 w-96 rounded-full bg-gradient-to-br from-yellow-200 via-amber-300 to-orange-400 blur-2xl"
-        />
-        <div
-          style={{ animation: "sunPulse 7s ease-in-out infinite" }}
-          className="absolute top-12 right-12 h-48 w-48 rounded-full bg-yellow-100/70 blur-md"
-        />
+        {isNight ? (
+          <>
+            {/* Soluk Ay Halesi ve Diski */}
+            <div
+              style={{ animation: "sunPulse 6s ease-in-out infinite" }}
+              className="absolute -top-12 -right-12 h-72 w-72 rounded-full bg-gradient-to-br from-slate-200/20 via-indigo-300/15 to-transparent blur-2xl"
+            />
+            <div
+              style={{ animation: "sunPulse 8s ease-in-out infinite" }}
+              className="absolute top-12 right-14 h-20 w-20 rounded-full bg-slate-200/75 shadow-[0_0_40px_rgba(226,232,240,0.45)] blur-[1px]"
+            />
+            {/* Hafif Yıldız Parıltıları */}
+            {STAR_PARTICLES.map((star, idx) => (
+              <span
+                key={idx}
+                style={{
+                  left: `${star.left}%`,
+                  top: `${star.top}%`,
+                  width: `${star.size}px`,
+                  height: `${star.size}px`,
+                  animation: `starTwinkle ${star.duration}s ease-in-out ${star.delay}s infinite`,
+                }}
+                className="absolute rounded-full bg-slate-100 shadow-[0_0_6px_rgba(226,232,240,0.8)]"
+              />
+            ))}
+          </>
+        ) : (
+          <>
+            <div
+              style={{ animation: "sunPulse 5s ease-in-out infinite" }}
+              className="absolute -top-20 -right-20 h-96 w-96 rounded-full bg-gradient-to-br from-yellow-200 via-amber-300 to-orange-400 blur-2xl"
+            />
+            <div
+              style={{ animation: "sunPulse 7s ease-in-out infinite" }}
+              className="absolute top-12 right-12 h-48 w-48 rounded-full bg-yellow-100/70 blur-md"
+            />
+          </>
+        )}
       </div>
+
+      {/* Diğer kategorilerde gece verisi geldiğinde arka plan tonunu koyulaştıran katman */}
+      {isNight && theme !== "Güneşli" && (
+        <div className="absolute inset-0 z-10 bg-slate-950/35 transition-opacity duration-1000" />
+      )}
 
       {/* 2. SOĞUK / AYAZ */}
       <div
