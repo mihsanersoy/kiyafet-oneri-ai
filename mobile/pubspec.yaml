@@ -1,7 +1,7 @@
 name: optiwear_mobile
 description: OptiWear - Akıllı Hava Durumu, Günlük Rutin Bildirimi, Seyahat Valizi ve Kişiselleştirilmiş Giyim Mobil Uygulaması
 publish_to: "none"
-version: 1.4.0+6
+version: 1.7.0+7
 
 environment:
   sdk: ">=3.2.0 <4.0.0"
