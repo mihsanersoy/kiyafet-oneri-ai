@@ -777,10 +777,13 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
     longitude: 30.7056,
     displayName: 'Antalya, Türkiye',
   );
-  final _travelStartCtrl = TextEditingController(text: '2026-11-26');
-  final _travelEndCtrl = TextEditingController(text: '2026-11-30');
+  late final TextEditingController _travelStartCtrl;
+  late final TextEditingController _travelEndCtrl;
   Map<String, dynamic>? _travelResult;
   bool _travelLoading = false;
+
+  static String _formatIsoDate(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   // Sekme 3: Hızlı Hava Durumu Arama
   GlobalLocationSelection _quickLocation = const GlobalLocationSelection(
@@ -801,6 +804,11 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    final today = DateTime.now();
+    _travelStartCtrl = TextEditingController(text: _formatIsoDate(today));
+    _travelEndCtrl = TextEditingController(
+      text: _formatIsoDate(today.add(const Duration(days: 3))),
+    );
     _syncDefaultLocationFromUser(widget.user);
     _loadAllRoutines();
   }
@@ -845,22 +853,82 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
     );
   }
 
+  String _normalizeSweatingValue(dynamic raw) {
+    final s = (raw ?? '').toString().trim().toLowerCase();
+    return (s == 'evet' || s == 'true' || s == '1') ? 'Evet' : 'Hayır';
+  }
+
   Future<void> _loadAllRoutines() async {
+    try {
+      final localPrefs = await widget.storage.getLocalPhysicalPreferences();
+      if (mounted) {
+        setState(() {
+          if (localPrefs['boy'] != null && localPrefs['boy']!.isNotEmpty) {
+            _heightCtrl.text = localPrefs['boy']!;
+          }
+          if (localPrefs['kilo'] != null && localPrefs['kilo']!.isNotEmpty) {
+            _weightCtrl.text = localPrefs['kilo']!;
+          }
+          if (localPrefs['terleme_egilimi'] != null &&
+              localPrefs['terleme_egilimi']!.isNotEmpty) {
+            _sweating = _normalizeSweatingValue(localPrefs['terleme_egilimi']);
+          }
+        });
+      }
+    } catch (_) {}
+
     try {
       final r = await widget.routineService.getMyRoutine();
       final customList = await widget.routineService.getCustomRoutines();
       final scenarioList = await widget.routineService.getScenarios();
       if (!mounted) return;
+      final loadedHeight = (r['boy'] ?? 175).toString();
+      final loadedWeight = (r['kilo'] ?? 75).toString();
+      final loadedSweating = _normalizeSweatingValue(r['terleme_egilimi']);
       setState(() {
-        _heightCtrl.text = (r['boy'] ?? 175).toString();
-        _weightCtrl.text = (r['kilo'] ?? 75).toString();
-        _sweating = (r['terleme_egilimi'] ?? 'Hayır').toString();
+        _heightCtrl.text = loadedHeight;
+        _weightCtrl.text = loadedWeight;
+        _sweating = loadedSweating;
         _customRoutines = customList;
         _scenarios = scenarioList;
       });
+      await widget.storage.saveLocalPhysicalPreferences(
+        boy: double.tryParse(loadedHeight) ?? 175.0,
+        kilo: double.tryParse(loadedWeight) ?? 75.0,
+        terlemeEgilimi: loadedSweating,
+      );
       await WeatherAlertWorker.initializeAndSchedule(
         city: _homeLocation.sehir,
         district: _homeLocation.ilce,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _onSweatingPreferenceChanged(bool sweatsEasily) async {
+    final nextVal = sweatsEasily ? 'Evet' : 'Hayır';
+    setState(() => _sweating = nextVal);
+
+    final boyVal = double.tryParse(_heightCtrl.text) ?? 175.0;
+    final kiloVal = double.tryParse(_weightCtrl.text) ?? 75.0;
+    try {
+      await widget.storage.saveLocalPhysicalPreferences(
+        boy: boyVal,
+        kilo: kiloVal,
+        terlemeEgilimi: nextVal,
+      );
+    } catch (_) {}
+
+    try {
+      await widget.routineService.updateRoutine(
+        wakeUpTime: _customTimeCtrl.text.trim(),
+        sehir: _homeLocation.sehir,
+        ilce: _homeLocation.ilce,
+        lat: _homeLocation.latitude,
+        lon: _homeLocation.longitude,
+        boy: boyVal,
+        kilo: kiloVal,
+        terlemeEgilimi: nextVal,
+        notificationEnabled: true,
       );
     } catch (_) {}
   }
@@ -935,17 +1003,29 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
 
   Future<void> _pickTravelDateRange() async {
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final maxDate = today.add(const Duration(days: 15));
+
+    DateTime? initStart = DateTime.tryParse(_travelStartCtrl.text.trim());
+    DateTime? initEnd = DateTime.tryParse(_travelEndCtrl.text.trim());
+    if (initStart == null || initStart.isBefore(today) || initStart.isAfter(maxDate)) {
+      initStart = today;
+    }
+    if (initEnd == null || initEnd.isBefore(initStart) || initEnd.isAfter(maxDate)) {
+      initEnd = initStart.add(const Duration(days: 3));
+      if (initEnd.isAfter(maxDate)) initEnd = maxDate;
+    }
+
     final picked = await showDateRangePicker(
       context: context,
-      firstDate: now,
-      lastDate: now.add(const Duration(days: 15)),
+      firstDate: today,
+      lastDate: maxDate,
+      initialDateRange: DateTimeRange(start: initStart, end: initEnd),
     );
     if (picked != null) {
-      String fmt(DateTime d) =>
-          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
       setState(() {
-        _travelStartCtrl.text = fmt(picked.start);
-        _travelEndCtrl.text = fmt(picked.end);
+        _travelStartCtrl.text = _formatIsoDate(picked.start);
+        _travelEndCtrl.text = _formatIsoDate(picked.end);
       });
     }
   }
@@ -973,12 +1053,25 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
           _lockWeatherThemeFromStatus(firstStatus);
         }
       }
-    } catch (_) {
+    } catch (e) {
+      String errMsg = 'Seyahat valizi önerisi alınırken hata oluştu.';
+      if (e is DioException) {
+        final data = e.response?.data;
+        if (data is Map && data['detail'] != null) {
+          final detail = data['detail'];
+          if (detail is List && detail.isNotEmpty) {
+            final first = detail.first;
+            if (first is Map && first['msg'] != null) {
+              errMsg = first['msg'].toString().replaceFirst('Value error, ', '');
+            }
+          } else {
+            errMsg = detail.toString();
+          }
+        }
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Seyahat valizi önerisi alınırken hata oluştu.'),
-          ),
+          SnackBar(content: Text(errMsg)),
         );
       }
     } finally {
@@ -1036,10 +1129,15 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
           _customRoutines.first['notification_message']?.toString() ?? '';
       if (lastMsg.trim().isNotEmpty) return _shortenTo34Sentences(lastMsg);
     }
-    return '${_homeLocation.displayName} konumundaki anlık hissedilen sıcaklığa ve vücut kitle indeksine '
-        'göre bugün terleme dengeni koruyacak nefes alan bir iç katman tercih etmelisin. '
-        'Üzerine kolayca çıkarıp giyebileceğin fermuarlı bir orta katman almanı öneririm. '
-        'Dışarı çıkarken rüzgar ve sıcaklık değişimine karşı koruyucu dış katmanını yanında bulundur.';
+    if (_sweating == 'Evet') {
+      return '${_homeLocation.displayName} konumundaki anlık hissedilen sıcaklığa '
+          'göre bugün terlememek için pamuklu yerine çabuk kuruyan bir iç kat tercih etmelisin. '
+          'Üzerine kolayca çıkarıp giyebileceğin fermuarlı bir orta kat almanı öneririm. '
+          'Dışarı çıkarken rüzgar ve sıcaklık değişimine karşı koruyucu dış katını yanında bulundur.';
+    }
+    return '${_homeLocation.displayName} konumundaki anlık hissedilen sıcaklığa '
+        'göre bugün seni sıcak tutacak rahat bir iç kat ve orta kat tercih edebilirsin. '
+        'Dışarı çıkarken rüzgar ve sıcaklık değişimine karşı koruyucu dış katını yanında bulundur.';
   }
 
   Future<void> _addCustomRoutine() async {
@@ -1148,17 +1246,27 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
       final boyVal = double.tryParse(_heightCtrl.text) ?? 175.0;
       final kiloVal = double.tryParse(_weightCtrl.text) ?? 75.0;
 
-      await widget.routineService.updateRoutine(
-        wakeUpTime: _customTimeCtrl.text.trim(),
-        sehir: _homeLocation.sehir,
-        ilce: _homeLocation.ilce,
-        lat: _homeLocation.latitude,
-        lon: _homeLocation.longitude,
-        boy: boyVal,
-        kilo: kiloVal,
-        terlemeEgilimi: _sweating,
-        notificationEnabled: true,
-      );
+      try {
+        await widget.storage.saveLocalPhysicalPreferences(
+          boy: boyVal,
+          kilo: kiloVal,
+          terlemeEgilimi: _sweating,
+        );
+      } catch (_) {}
+
+      try {
+        await widget.routineService.updateRoutine(
+          wakeUpTime: _customTimeCtrl.text.trim(),
+          sehir: _homeLocation.sehir,
+          ilce: _homeLocation.ilce,
+          lat: _homeLocation.latitude,
+          lon: _homeLocation.longitude,
+          boy: boyVal,
+          kilo: kiloVal,
+          terlemeEgilimi: _sweating,
+          notificationEnabled: true,
+        );
+      } catch (_) {}
 
       final res = await widget.routineService.getOutfitRecommendation(
         sehir: _homeLocation.sehir,
@@ -1208,6 +1316,10 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
           authService: widget.authService,
           routineService: widget.routineService,
           storage: widget.storage,
+          initialHeight: double.tryParse(_heightCtrl.text) ?? 175.0,
+          initialWeight: double.tryParse(_weightCtrl.text) ?? 75.0,
+          initialSweating: _sweating,
+          wakeUpTime: _customTimeCtrl.text.trim(),
         ),
       ),
     );
@@ -1216,6 +1328,9 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
       setState(() {
         _syncDefaultLocationFromUser(updatedUser);
       });
+    }
+    if (mounted) {
+      await _loadAllRoutines();
     }
   }
 
@@ -1330,8 +1445,108 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
     );
   }
 
+  Widget _buildFormattedTravelRecommendation(String rawText, OptiWearTheme ow) {
+    final lines = rawText
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: lines.map((line) {
+        final isSectionTitle = line.endsWith(':') && !line.startsWith('•');
+        final isBullet = line.startsWith('•') || line.startsWith('- ');
+
+        if (isSectionTitle) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: Text(
+              line,
+              style: TextStyle(
+                fontSize: 13.8,
+                fontWeight: FontWeight.w700,
+                color: ow.effectiveAccent,
+              ),
+            ),
+          );
+        }
+
+        if (isBullet) {
+          final cleanItem =
+              line.replaceFirst(RegExp(r'^[•\-]\s*'), '').trim();
+          return Padding(
+            padding: const EdgeInsets.only(top: 3, bottom: 3, left: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '• ',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: ow.effectiveAccent,
+                    height: 1.4,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    cleanItem,
+                    style: TextStyle(
+                      height: 1.4,
+                      fontSize: 13.5,
+                      color: ow.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(
+            line,
+            style: TextStyle(
+              height: 1.45,
+              fontSize: 13.8,
+              color: ow.textPrimary,
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildTravelForecastRow(Map<String, dynamic> day, OptiWearTheme ow) {
+    final maxT = (day['max_sicaklik'] as num?)?.toDouble() ?? 15.0;
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(
+        '${day['tarih']} • ${day['hava_durumu_durumu']}',
+        style: TextStyle(color: ow.textPrimary, fontSize: 13),
+      ),
+      trailing: Text(
+        '${day['min_sicaklik']}°C / ${day['max_sicaklik']}°C  (${day['ruzgar_hizi']} km/s)',
+        style: TextStyle(
+          color: ow.temperatureColor(maxT),
+          fontWeight: FontWeight.w600,
+          fontSize: 12.5,
+        ),
+      ),
+    );
+  }
+
   Widget _buildTravelPackingTab(OptiWearTheme ow) {
-    final forecasts = (_travelResult?['gunluk_tahminler'] as List?) ?? [];
+    final forecasts = ((_travelResult?['gunluk_tahminler'] as List?) ?? [])
+        .map((d) => Map<String, dynamic>.from(d as Map))
+        .toList();
+    final gunSayisi = (_travelResult?['gun_sayisi'] as int?) ?? forecasts.length;
+    final tahminNotu = _travelResult?['tahmin_notu']?.toString().trim();
+    final initialForecasts = forecasts.take(5).toList();
+    final remainingForecasts =
+        forecasts.length > 5 ? forecasts.skip(5).toList() : <Map<String, dynamic>>[];
 
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -1389,7 +1604,39 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: ow.elevatedSurface.withOpacity(ow.isDark ? 0.70 : 0.78),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: ow.cardBorder),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: ow.effectiveAccent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Anlık hava durumu tahmin verileriyle bugünden itibaren en fazla 16 günlük gezi planı oluşturabilirsiniz.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: ow.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
@@ -1413,40 +1660,80 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '📍 ${_travelResult!['hedef_sehir']} (${_travelResult!['gun_sayisi']} Günlük Valiz Önerisi)',
+                  '📍 ${_travelResult!['hedef_sehir']} ($gunSayisi Günlük Valiz Önerisi)',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
                     color: ow.textPrimary,
                   ),
                 ),
+                if (tahminNotu != null && tahminNotu.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ow.effectiveAccent.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(
+                        color: ow.effectiveAccent.withOpacity(0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.event_note_rounded,
+                          size: 15,
+                          color: ow.effectiveAccent,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            tahminNotu,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: ow.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
-                Text(
-                  _travelResult!['valiz_onerisi'].toString(),
-                  style: TextStyle(height: 1.45, color: ow.textPrimary),
+                _buildFormattedTravelRecommendation(
+                  (_travelResult!['valiz_onerisi'] ?? '').toString(),
+                  ow,
                 ),
                 const SizedBox(height: 14),
                 const Divider(),
-                ...forecasts.map((d) {
-                  final day = Map<String, dynamic>.from(d as Map);
-                  final maxT =
-                      (day['max_sicaklik'] as num?)?.toDouble() ?? 15.0;
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      '${day['tarih']} • ${day['hava_durumu_durumu']}',
-                      style: TextStyle(color: ow.textPrimary),
+                ...initialForecasts
+                    .map((day) => _buildTravelForecastRow(day, ow)),
+                if (remainingForecasts.isNotEmpty)
+                  Theme(
+                    data: Theme.of(context).copyWith(
+                      dividerColor: Colors.transparent,
                     ),
-                    trailing: Text(
-                      '${day['min_sicaklik']}°C / ${day['max_sicaklik']}°C  (${day['ruzgar_hizi']} km/s)',
-                      style: TextStyle(
-                        color: ow.temperatureColor(maxT),
-                        fontWeight: FontWeight.w600,
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      childrenPadding: EdgeInsets.zero,
+                      iconColor: ow.effectiveAccent,
+                      collapsedIconColor: ow.effectiveAccent,
+                      title: Text(
+                        'Tüm günleri göster (+${remainingForecasts.length} gün daha, toplam $gunSayisi gün)',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: ow.effectiveAccent,
+                        ),
                       ),
+                      children: remainingForecasts
+                          .map((day) => _buildTravelForecastRow(day, ow))
+                          .toList(),
                     ),
-                  );
-                }),
+                  ),
               ],
             ),
           ),
@@ -1513,6 +1800,77 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ow.elevatedSurface.withOpacity(ow.isDark ? 0.65 : 0.72),
+                    borderRadius: BorderRadius.circular(13),
+                    border: Border.all(color: ow.veinLight),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Soğukta hareket edince çabuk terler misin?',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: ow.textPrimary,
+                              ),
+                            ),
+                          ),
+                          Switch(
+                            value: _sweating == 'Evet',
+                            onChanged: _onSweatingPreferenceChanged,
+                          ),
+                        ],
+                      ),
+                      Text(
+                        'Kalın giyindiğinde yürürken veya hareket ederken çabuk terliyorsan açık bırak. Önerileri buna göre ayarlarız.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: ow.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _sweating == 'Evet'
+                              ? ow.effectiveAccent.withOpacity(0.18)
+                              : ow.cardSurface,
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(
+                            color: _sweating == 'Evet'
+                                ? ow.effectiveAccent
+                                : ow.cardBorder,
+                          ),
+                        ),
+                        child: Text(
+                          'Seçim: $_sweating',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: _sweating == 'Evet'
+                                ? ow.effectiveAccent
+                                : ow.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 16),
                 SizedBox(
@@ -2229,12 +2587,16 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
   }
 }
 
-/// 1. YAN MENÜ EKRANI: PROFİLİM (Fotoğraf Seçimi, Ad Soyad, E-posta, Varsayılan Uluslararası Konum, Eğitimi Tekrar Göster)
+/// 1. YAN MENÜ EKRANI: PROFİLİM (Fotoğraf Seçimi, Ad Soyad, E-posta, Varsayılan Uluslararası Konum, Fiziksel Profil & Terleme, Eğitimi Tekrar Göster)
 class ProfileScreen extends StatefulWidget {
   final Map<String, dynamic> user;
   final AuthService authService;
   final RoutineService routineService;
   final SecureStorageService storage;
+  final double initialHeight;
+  final double initialWeight;
+  final String initialSweating;
+  final String wakeUpTime;
 
   const ProfileScreen({
     super.key,
@@ -2242,6 +2604,10 @@ class ProfileScreen extends StatefulWidget {
     required this.authService,
     required this.routineService,
     required this.storage,
+    this.initialHeight = 175.0,
+    this.initialWeight = 75.0,
+    this.initialSweating = 'Hayır',
+    this.wakeUpTime = '07:30',
   });
 
   @override
@@ -2251,6 +2617,9 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _emailCtrl;
+  late final TextEditingController _profileHeightCtrl;
+  late final TextEditingController _profileWeightCtrl;
+  late String _profileSweating;
   String? _avatarBase64;
   late GlobalLocationSelection _defaultLocation;
   bool _saving = false;
@@ -2289,6 +2658,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _emailCtrl = TextEditingController(
       text: (widget.user['email'] ?? '').toString(),
     );
+    _profileHeightCtrl = TextEditingController(
+      text: widget.initialHeight.toString(),
+    );
+    _profileWeightCtrl = TextEditingController(
+      text: widget.initialWeight.toString(),
+    );
+    _profileSweating = widget.initialSweating == 'Evet' ? 'Evet' : 'Hayır';
     _avatarBase64 = widget.user['avatar_base64']?.toString();
 
     final name =
@@ -2317,6 +2693,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     _nameCtrl.dispose();
     _emailCtrl.dispose();
+    _profileHeightCtrl.dispose();
+    _profileWeightCtrl.dispose();
     super.dispose();
   }
 
@@ -2343,6 +2721,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _saving = true;
       _feedback = null;
     });
+    final boyVal =
+        double.tryParse(_profileHeightCtrl.text) ?? widget.initialHeight;
+    final kiloVal =
+        double.tryParse(_profileWeightCtrl.text) ?? widget.initialWeight;
+
+    try {
+      await widget.storage.saveLocalPhysicalPreferences(
+        boy: boyVal,
+        kilo: kiloVal,
+        terlemeEgilimi: _profileSweating,
+      );
+    } catch (_) {}
+
+    try {
+      await widget.routineService.updateRoutine(
+        wakeUpTime: widget.wakeUpTime,
+        sehir: _defaultLocation.sehir,
+        ilce: _defaultLocation.ilce,
+        lat: _defaultLocation.latitude,
+        lon: _defaultLocation.longitude,
+        boy: boyVal,
+        kilo: kiloVal,
+        terlemeEgilimi: _profileSweating,
+        notificationEnabled: true,
+      );
+    } catch (_) {}
+
     try {
       final updated = await widget.authService.updateMyProfile(
         fullName: _nameCtrl.text.trim(),
@@ -2436,6 +2841,76 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   Text(
                     'Burada kaydettiğiniz varsayılan konum, ana ekrandaki Kombin Önerisi konum alanına otomatik olarak yansır.',
                     style: TextStyle(fontSize: 11.5, color: ow.textSecondary),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _profileHeightCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration:
+                              const InputDecoration(labelText: 'Boy (cm)'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _profileWeightCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration:
+                              const InputDecoration(labelText: 'Kilo (kg)'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ow.elevatedSurface
+                          .withOpacity(ow.isDark ? 0.65 : 0.72),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(color: ow.veinLight),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Soğukta hareket edince çabuk terler misin?',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: ow.textPrimary,
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: _profileSweating == 'Evet',
+                              onChanged: (val) {
+                                setState(() {
+                                  _profileSweating = val ? 'Evet' : 'Hayır';
+                                });
+                              },
+                            ),
+                          ],
+                        ),
+                        Text(
+                          'Kalın giyindiğinde yürürken veya hareket ederken çabuk terliyorsan açık bırak. Önerileri buna göre ayarlarız.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.35,
+                            color: ow.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   if (_feedback != null)
                     Padding(

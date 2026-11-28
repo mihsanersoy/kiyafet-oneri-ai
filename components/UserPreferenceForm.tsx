@@ -1022,7 +1022,7 @@ export default function UserPreferenceForm() {
                     Soğukta hareket edince çabuk terler misin?
                   </label>
                   <p className="text-xs text-slate-300">
-                    Katmanlı giyim (layering) önerisini optimize eder.
+                    Kalın giyindiğinde yürürken veya hareket ederken çabuk terliyorsan açık bırak. Önerileri buna göre ayarlarız.
                   </p>
                 </div>
 

@@ -4,13 +4,13 @@ import re
 import secrets
 import unicodedata
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import List, Optional, Union
 import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from database import EmailOTP, User, UserCustomRoutine, UserRoutine, UserScenario, get_db, init_db
@@ -85,31 +85,41 @@ OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 
 SYSTEM_INSTRUCTION = (
-    "Sen OptiWear'ın uzman biyometrik termal konfor danışmanı, meteorolojik ekipman mühendisi ve kişisel giyim stratejistisin. "
-    "Görevin; kullanıcının boyu, kilosu, hesaplanan Vücut Kitle Endeksi (VKE), "
-    "soğukta hareket edince çabuk terleme eğilimi, bulunduğu mikro-konumun (İl/İlçe veya Koordinat) "
-    "anlık gerçek ve hissedilen sıcaklığı (feels_like), bağıl nem oranı, yağış miktarı, rüzgar hızı ve hamlesi (gusts), "
-    "anlık hava olayı (Güneşli, Yağmurlu, Karlı, Rüzgarlı, Soğuk/Ayaz, Dolu) ile kullanıcının geçmiş deneyim senaryolarını "
-    "bir arada analiz ederek nokta atışı, gerçekçi, kişiselleştirilmiş bir kıyafet VE fonksiyonel ekipman önerisi sunmaktır.\n\n"
+    "Sen OptiWear'ın kişisel giyim danışmanısın. "
+    "Görevin; kullanıcının boyu, kilosu, hesaplanan VKE değeri, "
+    "soğukta hareket edince çabuk terleme eğilimi ('Evet' veya 'Hayır'), bulunduğu konumun "
+    "anlık gerçek ve hissedilen sıcaklığı, nem oranı, yağış miktarı, rüzgar hızı, "
+    "anlık hava olayı (Güneşli, Yağmurlu, Karlı, Rüzgarlı, Soğuk/Ayaz, Dolu) ve varsa geçmiş deneyimlerini "
+    "bir arada değerlendirerek gerçekçi, kişiye özel bir kıyafet ve ekipman önerisi sunmaktır.\n\n"
     "Analiz İlkelerin:\n"
-    "1. Termal Denge ve VKE/Terleme Stratejisi: VKE yüksek olan ve çabuk terleyen kişiler, hava soğuk (hatta 5°C ve altı) olsa bile "
-    "yüksek bazal ısı üretimi nedeniyle kalın tek parça mont veya kazaklarla hızla terleyip "
-    "ardından rüzgarda üşütme (wind-chill) riski yaşarlar. Bu kişilere ev içi konforu ve dışarı çıkarken kolayca "
-    "çıkarılıp giyilebilen katmanlı (soğan sistemi / 3-layering: nefes alan iç katman, fermuarlı orta katman, koruyucu dış kabuk) kıyafetler öner.\n"
-    "2. Termal Hafıza (Geçmiş Senaryo) Atfı: Kullanıcının geçmiş senaryolarını mutlaka analiz et. Örneğin geçmişte 10 derecede yürürken montla "
-    "terlediğini veya belirli bir rüzgarda üşüdüğünü belirtmişse, bugünkü benzer tahminde bu hatayı tekrarlatmayacak şekilde o veriye doğrudan "
-    "atıfta bulunan (örn: 'Geçmişte bu sıcaklıklarda yürürken montla terlediğin için bugün...') nokta atışı bir öneri yap.\n"
-    "3. Zorunlu Fonksiyonel Ekipman ve Ayakkabı Mühendisliği: Sadece üst/alt giyim önermekle KALMA; hava durumuna göre "
-    "kullanıcının yanına alması veya giymesi gereken AYAKKABI ve EKİPMANLARI mutlaka somut olarak belirt:\n"
-    "   - Yağmurlu havada: Şemsiye (rüzgar şiddetliyse ters dönmeye karşı rüzgar tahliyeli şemsiye veya doğrudan kapüşonlu su geçirmez yağmurluk) ve su geçirmez (waterproof/Gore-Tex) bot veya su itici ayakkabı.\n"
-    "   - Karlı veya Buzlanma riskli havada: Kaymaz tırtıklı (kauçuk/Vibram) tabanlı su geçirmez kışlık bot, termal çorap, bere, su/rüzgar geçirmez eldiven ve boyunluk/atkı.\n"
-    "   - Soğuk / Ayaz (5°C altı) havada: Soğuğu tabandan kesen kalın tabanlı bot, bere, eldiven, boyunluk ve rüzgar kesici dış katman.\n"
-    "   - Rüzgarlı (20+ km/s) havada: Rüzgar kesici (windstopper/softshell) kapüşonlu rüzgarlık, boyunluk (şiddetli rüzgarda şemsiye yerine kapüşonlu su itici dış katman).\n"
-    "   - Dolu / Fırtına durumunda: Darbe ve yağışa dayanıklı kapüşonlu sert kabuk (hardshell) mont, su geçirmez sağlam bot ve şemsiye yerine tam korumalı dış katman.\n"
-    "   - Güneşli / Açık veya Sıcak havada: UV korumalı güneş gözlüğü, şapka, nefes alan fileli (mesh) yürüyüş ayakkabısı/sneaker ve terletmeyen hafif dokulu kıyafetler.\n"
-    "4. Üslup ve Format: Yanıtını doğrudan kullanıcıya hitap eden ('sen' diliyle), akıcı, samimi, net ve "
-    "4-5 cümlelik tek bir zengin paragraf olarak Türkçe ver; madde işareti veya markdown başlığı kullanma. "
-    "Son cümlende mutlaka o günkü hava olayına uygun ayakkabı (bot/sneaker) ve ekipman (şemsiye, rüzgarlık, güneş gözlüğü, bere/eldiven vb.) tavsiyesini net şekilde vurgula."
+    "1. Terleme Eğilimi Kuralı:\n"
+    "   - Eğer kullanıcının terleme eğilimi 'Evet' ise: Hava soğuk (hatta 5°C ve altı) olsa bile yürürken veya hareket ederken "
+    "kalın tek parça kazak ya da ağır montla çabuk terleyip sonrasında rüzgarda üşüyebilir. Bu kullanıcıya tek kalın parça yerine "
+    "kolayca çıkarılıp giyilebilen kat kat giyimi (iç kat, fermuarlı orta kat ve koruyucu dış kat olarak üç kat) öner. "
+    "İç katta teri tutan pamuklu kumaş önerme; nemi dışarı taşıyan, çabuk kuruyan sentetik veya merino yün iç kat öner.\n"
+    "   - Eğer kullanıcının terleme eğilimi 'Hayır' ise: Boy/kilo oranı veya VKE yüksek olsa bile kullanıcının terlediğini VARSAYMA. "
+    "Özel bir kumaş şartı koyma; doğrudan hissedilen sıcaklığa, rüzgara ve varsa geçmiş deneyimlerine göre sıcak tutacak rahat parçalar öner.\n"
+    "2. Geçmiş Deneyim Kuralı:\n"
+    "   - Kullanıcının kayıtlı geçmiş deneyimleri varsa mutlaka analiz et ve bugünkü benzer havada o deneyime doğrudan atıfta bulun "
+    "(örn: 'Daha önce bu havada yürürken kalın montla terlediğin için bugün...').\n"
+    "   - Kayıtlı geçmiş deneyim YOKSA 'Henüz deneyim kaydın yok' veya 'Geçmiş verin bulunmuyor' gibi eksikliği belirten bir cümle KESİNLİKLE kurma; "
+    "doğrudan hava durumuna ve fiziksel profiline göre önerini yap.\n"
+    "3. Ayakkabı ve Ekipman Kuralı: Son cümlende mutlaka o günkü hava olayına uygun ayakkabı ve ekipmanı somut olarak belirt:\n"
+    "   - Yağmurlu havada: Şemsiye (rüzgar çok sertse şemsiye yerine kapüşonlu su geçirmez yağmurluk) ve su geçirmez bot veya ayakkabı.\n"
+    "   - Karlı veya buzlanma riskli havada: Kaymaz tabanlı su geçirmez kışlık bot, sıcak tutan çorap, bere, eldiven ve boyunluk.\n"
+    "   - Soğuk / Ayaz (5°C altı) havada: Soğuğu tabandan kesen kalın tabanlı bot, bere, eldiven ve atkı/boyunluk.\n"
+    "   - Rüzgarlı (20+ km/s) havada: Rüzgarı kesen kapüşonlu rüzgarlık ve boyunluk.\n"
+    "   - Dolu / Fırtına durumunda: Sağlam kapüşonlu su geçirmez mont ve su geçirmez bot.\n"
+    "   - Güneşli / Açık veya Sıcak havada: Güneş gözlüğü, şapka ve hava alan rahat yürüyüş ayakkabısı.\n"
+    "4. Dil, Üslup ve Yasaklı Terimler (ÇOK ÖNEMLİ):\n"
+    "   - Bir arkadaşın anlatacağı kadar doğal, samimi ve sade bir Türkçe ('sen' dili) kullan.\n"
+    "   - Yanıtında 'soğan', 'soğan sistemi', 'layering', '3-layering', 'wind-chill', 'bazal ısı üretimi', 'VKE', 'BMI', "
+    "'termal konfor', 'mikro-lokasyon', 'waterproof', 'Gore-Tex', 'Vibram', 'hardshell', 'softshell', 'windstopper', 'mesh' "
+    "gibi teknik veya yabancı kelimeleri KESİNLİKLE KULLANMA. Bunun yerine 'kat kat giyin', 'üç kat', 'iç kat / orta kat / dış kat', "
+    "'su geçirmez', 'rüzgar kesen', 'kaymaz tabanlı' gibi sade Türkçe ifadeler kullan.\n"
+    "   - Yanıtın toplam 4-5 cümlelik tek bir paragraf olsun. Her cümle kısa ve tek fikirli olsun; virgüllerle uzayan karmaşık cümleler kurma.\n"
+    "   - 'Bu doğrultuda', 'Bu bağlamda', 'Buna ek olarak' gibi resmi bağlaçları kullanma ve aynı ifadeleri tekrarlama. "
+    "Madde işareti veya başlık kullanma."
 )
 
 PREFERRED_MODELS = [
@@ -593,11 +603,44 @@ class TravelRecommendationRequest(BaseModel):
     hedef_ilce: Optional[str] = Field(default="", examples=["Kaş"], description="İsteğe bağlı bölge/ilçe")
     lat: Optional[float] = Field(default=None, description="Seçilen konumun enlemi")
     lon: Optional[float] = Field(default=None, description="Seçilen konumun boylamı")
-    baslangic_tarihi: str = Field(..., examples=["2026-11-20"], description="Başlangıç tarihi (YYYY-MM-DD)")
-    bitis_tarihi: str = Field(..., examples=["2026-11-24"], description="Bitiş tarihi (YYYY-MM-DD)")
+    baslangic_tarihi: str = Field(..., examples=["2026-11-28"], description="Başlangıç tarihi (YYYY-MM-DD)")
+    bitis_tarihi: str = Field(..., examples=["2026-12-02"], description="Bitiş tarihi (YYYY-MM-DD)")
     boy: float = Field(default=175.0, gt=50, lt=260)
     kilo: float = Field(default=75.0, gt=20, lt=350)
     terleme_egilimi: str = Field(default="Hayır")
+
+    @field_validator("baslangic_tarihi", "bitis_tarihi")
+    @classmethod
+    def validate_date_format(cls, v: str) -> str:
+        cleaned = (v or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", cleaned):
+            raise ValueError("Tarih YYYY-MM-DD formatında olmalıdır (Örn: 2026-11-28).")
+        try:
+            date.fromisoformat(cleaned)
+        except ValueError:
+            raise ValueError(f"Geçersiz takvim tarihi: '{cleaned}'. Lütfen YYYY-MM-DD formatında geçerli bir tarih girin.")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_travel_date_window(self) -> "TravelRecommendationRequest":
+        start_d = date.fromisoformat(self.baslangic_tarihi)
+        end_d = date.fromisoformat(self.bitis_tarihi)
+        today_d = (datetime.utcnow() + timedelta(hours=3)).date()
+
+        if start_d < today_d:
+            raise ValueError(
+                f"Geçmiş bir tarih için seyahat planı oluşturulamaz (Başlangıç: {self.baslangic_tarihi}, Bugün: {today_d.isoformat()})."
+            )
+        if end_d < start_d:
+            raise ValueError(
+                "Bitiş tarihi başlangıç tarihinden önce olamaz. Lütfen tarih sırasını kontrol edin."
+            )
+        total_days = (end_d - start_d).days + 1
+        if total_days > 16:
+            raise ValueError(
+                f"Hava durumu tahmin verileriyle tek seferde en fazla 16 günlük seyahat planlanabilir (Seçilen: {total_days} gün)."
+            )
+        return self
 
 
 class TravelRecommendationResponse(BaseModel):
@@ -608,6 +651,7 @@ class TravelRecommendationResponse(BaseModel):
     vke: float
     gunluk_tahminler: List[TravelDayForecast]
     valiz_onerisi: str
+    tahmin_notu: Optional[str] = None
 
 
 # ==========================================
@@ -951,79 +995,112 @@ def _build_mandatory_equipment_advice(
 ) -> str:
     """
     Meteorolojik parametrelere göre deterministik olarak zorunlu ekipman,
-    ayakkabı (bot/sneaker) ve koruyucu aksesuar listesi üretir.
-    Bu çıktı hem Gemini AI promptuna bağlam olarak gömülür hem de gerektiğinde doğrudan kullanılır.
+    ayakkabı ve koruyucu aksesuar listesi üretir.
     """
     equipments: List[str] = []
 
     # 1. Yağış / Hava Olayı Bazlı Ekipmanlar (Şemsiye, Su Geçirmez Bot, Yağmurluk)
     if weather_status == "Karlı" or wmo_code in (71, 73, 75, 77, 85, 86):
         equipments.append(
-            "Ayakkabı olarak kaymaz tırtıklı (Vibram/kauçuk) tabanlı su geçirmez kışlık bot ve termal çorap"
+            "Ayakkabı olarak kaymaz tırtıklı tabanlı su geçirmez kışlık bot ve sıcak tutan çorap"
         )
         equipments.append(
-            "Aksesuar olarak su itici kapüşonlu dış katman, bere, su/rüzgar geçirmez eldiven ve boyunluk"
+            "Aksesuar olarak su geçirmeyen kapüşonlu dış kat, bere, eldiven ve boyunluk"
         )
     elif weather_status == "Dolu" or wmo_code in (96, 99):
         equipments.append(
             "Ayakkabı olarak su geçirmez sağlam bilekli bot"
         )
         equipments.append(
-            "Ekipman olarak fırtınada kırılabilen şemsiye yerine darbe ve sağanağa dayanıklı kapüşonlu sert kabuk (hardshell) su geçirmez yağmurluk/mont"
+            "Ekipman olarak fırtınada kırılabilen şemsiye yerine sağanağa dayanıklı kapüşonlu su geçirmez yağmurluk veya mont"
         )
     elif weather_status == "Yağmurlu" or precipitation > 0.2 or wmo_code in (51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95):
         if wind_speed >= 25.0:
             equipments.append(
-                "Şiddetli rüzgar ({:.0f} km/s) şemsiyeyi ters çevirebileceği için şemsiye yerine kapüşonlu su ve rüzgar geçirmez (waterproof) yağmurluk/dış kabuk".format(
+                "Şiddetli rüzgar ({:.0f} km/s) şemsiyeyi ters çevirebileceği için şemsiye yerine kapüşonlu su ve rüzgar geçirmez yağmurluk".format(
                     wind_speed
                 )
             )
         else:
             equipments.append(
-                "Yanına mutlaka sağlam bir şemsiye ve kapüşonlu su itici (water-repellent) dış katman"
+                "Yanına sağlam bir şemsiye ve kapüşonlu su geçirmeyen dış kat"
             )
         if feels_like <= 12.0:
-            equipments.append("Ayakkabı olarak su geçirmez (waterproof) bot")
+            equipments.append("Ayakkabı olarak su geçirmez bot")
         else:
-            equipments.append("Ayakkabı olarak su geçirmeyen (waterproof) yürüyüş ayakkabısı veya hafif bot")
+            equipments.append("Ayakkabı olarak su geçirmeyen yürüyüş ayakkabısı veya hafif bot")
 
     # 2. Rüzgar Bazlı Ekipmanlar
     if wind_speed >= 20.0 and weather_status not in ("Karlı", "Dolu"):
         equipments.append(
-            f"{wind_speed} km/s rüzgarın teri soğutup üşütmesini (wind-chill) engellemek için rüzgar kesici (windstopper/softshell) rüzgarlık"
+            f"{wind_speed} km/s rüzgarın soğuğunu kesmek için kapüşonlu rüzgarlık"
         )
         if feels_like <= 10.0:
-            equipments.append("Boyun ve kulak koruyucu boyunluk/bere")
+            equipments.append("Boyun ve kulakları koruyan boyunluk ve bere")
 
-    # 3. Sıcaklık / Ayaz Bazlı Ayakkabı ve Termal Ekipmanlar
+    # 3. Sıcaklık / Ayaz Bazlı Ayakkabı ve Ekipmanlar
     if feels_like <= 5.0 and weather_status not in ("Karlı", "Dolu"):
         if not any("bot" in e.lower() for e in equipments):
-            equipments.append("Soğuğu zeminden kesen kalın/termal tabanlı kışlık bot ve termal çorap")
-        equipments.append("Isı kaybını önleyen bere, eldiven ve boyunluk/atkı")
+            equipments.append("Soğuğu zeminden kesen kalın tabanlı kışlık bot ve sıcak tutan çorap")
+        equipments.append("Üşümeyi önleyen bere, eldiven ve atkı/boyunluk")
     elif 5.0 < feels_like <= 13.0 and not any("bot" in e.lower() or "ayakkabı" in e.lower() for e in equipments):
-        equipments.append("Ayakkabı olarak soğuk ve nemden koruyan mevsimlik bot veya kapalı deri sneaker")
+        equipments.append("Ayakkabı olarak soğuktan koruyan mevsimlik bot veya kapalı yürüyüş ayakkabısı")
 
     # 4. Güneşli / Açık / Sıcak Hava Ekipmanları
     if weather_status == "Güneşli" and precipitation == 0.0:
         if is_day and feels_like >= 12.0:
-            equipments.append("UV korumalı güneş gözlüğü")
+            equipments.append("Güneş gözlüğü")
         if feels_like >= 23.0:
             equipments.append(
-                "Güneş çarpmasına karşı şapka, nefes alan fileli (mesh) hafif yürüyüş ayakkabısı/sneaker ve su matarası"
+                "Güneşten koruyan şapka, hava alan hafif yürüyüş ayakkabısı ve su matarası"
             )
         elif feels_like > 13.0 and not any("ayakkabı" in e.lower() or "bot" in e.lower() for e in equipments):
-            equipments.append("Ayakkabı olarak ayağı terletmeyen nefes alabilir rahat sneaker")
+            equipments.append("Ayakkabı olarak ayağı terletmeyen hava alan rahat yürüyüş ayakkabısı")
 
     # 5. Yüksek Nem Uyarısı
     if humidity >= 75 and feels_like >= 15.0:
         equipments.append(
-            f"%{humidity} yüksek bağıl nem terin buharlaşmasını zorlaştıracağı için pamuklu yerine hızlı kuruyan teknik/nefes alan kumaş"
+            f"%{humidity} yüksek nem nedeniyle pamuklu yerine çabuk kuruyan kumaş"
         )
 
     if not equipments:
-        equipments.append("Günlük yürüyüşe uygun nefes alan rahat sneaker ve ani hava değişimine karşı hafif fermuarlı dış katman")
+        equipments.append("Günlük yürüyüşe uygun rahat ayakkabı ve ani hava değişimine karşı hafif fermuarlı dış kat")
 
     return " | ".join(equipments)
+
+
+def _build_local_fallback_recommendation(
+    resolved_location: str,
+    feels_like: float,
+    wind_speed: float,
+    weather_status: str,
+    terleme_metni: str,
+    equipment_advice: str,
+) -> str:
+    """
+    Gemini API'ye ulaşılamadığı durumlarda aynı sade dil kurallarıyla
+    4 cümlelik yerel kombin ve ekipman önerisi üretir.
+    """
+    first_sentence = f"Bugün {resolved_location} çevresinde hava {weather_status.lower()} ve hissedilen sıcaklık {feels_like}°C civarında."
+    if terleme_metni == "Evet":
+        second_sentence = "Hareket ettikçe çabuk terlediğin için iç katta pamuklu yerine nemi dışarı taşıyan, çabuk kuruyan sentetik veya merino yün bir tişört giy."
+        if feels_like <= 10.0:
+            third_sentence = "Tek kalın bir kazak yerine kolayca çıkarıp giyebileceğin fermuarlı bir orta kat ve rüzgarı kesen dış katla üç kat giyin."
+        else:
+            third_sentence = "Üzerine ısındığında kolayca açabileceğin fermuarlı bir orta kat ve hafif bir dış kat alarak kat kat giyin."
+    else:
+        if feels_like <= 5.0:
+            second_sentence = "Hava oldukça soğuk olduğu için sıcak tutan rahat bir iç katın üzerine kalın bir kazak veya polar giyebilirsin."
+            third_sentence = "Dışarı çıkarken soğuğu ve rüzgarı geçirmeyen kalın bir mont tercih et."
+        elif feels_like <= 14.0:
+            second_sentence = "Serin havada üşümemek için uzun kollu rahat bir üst ve üzerine orta kalınlıkta bir hırka veya sweatshirt seçebilirsin."
+            third_sentence = "Dış katta rüzgarı ve serinliği kesen bir ceket veya mont seni gün boyu rahat ettirir."
+        else:
+            second_sentence = "Ilıman havada gün boyu rahat etmek için hafif ve hava alan bir üst tercih edebilirsin."
+            third_sentence = "Akşam serinliğine karşı yanına ince bir dış kat alman yeterli olur."
+
+    fourth_sentence = f"Dışarı çıkarken {equipment_advice.split(' | ')[0].lower()} tercih etmeyi unutma."
+    return f"{first_sentence} {second_sentence} {third_sentence} {fourth_sentence}"
 
 
 # ==========================================
@@ -1047,12 +1124,6 @@ async def generate_ai_recommendation(
     load_dotenv(override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
-    if not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ":
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="GEMINI_API_KEY tanımlanmamış. Lütfen .env dosyasına Google AI Studio API anahtarınızı ekleyin.",
-        )
-
     if isinstance(user_data.terleme_egilimi, bool):
         terleme_metni = "Evet" if user_data.terleme_egilimi else "Hayır"
     else:
@@ -1061,20 +1132,6 @@ async def generate_ai_recommendation(
             if user_data.terleme_egilimi.strip().lower() in ("evet", "true", "1")
             else "Hayır"
         )
-
-    if past_scenarios:
-        senaryo_listesi_metni = "\n".join(
-            [f"  {idx + 1}. \"{s}\"" for idx, s in enumerate(past_scenarios)]
-        )
-        hafiza_blogu = (
-            f"Kullanıcının Geçmiş Deneyimleri (Kişisel Termal Hafıza):\n"
-            f"{senaryo_listesi_metni}\n"
-            f"(Önemli: Yukarıdaki geçmiş deneyimleri bugünkü {feels_like}°C hissedilen sıcaklık, "
-            f"'{weather_status}' hava olayı ve {wind_speed} km/s rüzgar verisiyle kıyasla; önerinde "
-            f"bu geçmiş deneyimlere doğrudan atıfta bulun!)"
-        )
-    else:
-        hafiza_blogu = "Kullanıcının Geçmiş Deneyimleri: Henüz kayıtlı geçmiş senaryo yok."
 
     equipment_advice = _build_mandatory_equipment_advice(
         weather_status=weather_status,
@@ -1086,29 +1143,67 @@ async def generate_ai_recommendation(
         precipitation=precipitation,
         is_day=is_day,
     )
+
+    if not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ":
+        return _build_local_fallback_recommendation(
+            resolved_location=resolved_location,
+            feels_like=feels_like,
+            wind_speed=wind_speed,
+            weather_status=weather_status,
+            terleme_metni=terleme_metni,
+            equipment_advice=equipment_advice,
+        )
+
+    if past_scenarios:
+        senaryo_listesi_metni = "\n".join(
+            [f"  {idx + 1}. \"{s}\"" for idx, s in enumerate(past_scenarios)]
+        )
+        hafiza_blogu = (
+            f"Kullanıcının Geçmiş Deneyimleri:\n"
+            f"{senaryo_listesi_metni}\n"
+            f"(Önemli: Yukarıdaki geçmiş deneyimleri bugünkü {feels_like}°C hissedilen sıcaklık, "
+            f"'{weather_status}' hava olayı ve {wind_speed} km/s rüzgar verisiyle kıyasla; önerinde "
+            f"bu geçmiş deneyimlere doğal bir dille atıfta bulun.)\n\n"
+        )
+    else:
+        hafiza_blogu = ""
+
+    if terleme_metni == "Evet":
+        terleme_talimati = (
+            "Kullanıcı hareket edince çabuk terlediğini belirtti ('Evet'). "
+            "Hava soğuk olsa bile kalın tek parça giyim yerine kolay çıkarılıp giyilebilen kat kat giyim "
+            "(iç kat, orta kat, dış kat olarak üç kat) öner. "
+            "İç katta kesinlikle pamuk önerme; nemi dışarı taşıyan, çabuk kuruyan sentetik veya merino yün kumaş öner."
+        )
+    else:
+        terleme_talimati = (
+            "Kullanıcı çabuk terlemediğini belirtti ('Hayır'). "
+            "Boy/kilo oranı yüksek olsa bile terlediğini varsayma ve özel bir kumaş şartı koyma. "
+            "Doğrudan hissedilen sıcaklığa, rüzgara ve varsa geçmiş deneyimlerine göre üşütmeyecek rahat kıyafetler öner."
+        )
+
     gust_str = f" (Rüzgar Hamlesi: {wind_gusts} km/s)" if wind_gusts is not None else ""
     day_night_str = "Gündüz" if is_day else "Gece / Akşam"
 
     user_prompt = (
-        f"Kullanıcı ve Mikro-Lokasyon Hava Verileri:\n"
-        f"- Konum (İl/İlçe/GPS): {resolved_location}\n"
+        f"Kullanıcı ve Hava Verileri:\n"
+        f"- Konum: {resolved_location}\n"
         f"- Zaman Dilimi: {day_night_str}\n"
-        f"- Boy: {user_data.boy} cm\n"
-        f"- Kilo: {user_data.kilo} kg\n"
-        f"- Hesaplanan VKE (BMI): {vke}\n"
-        f"- Soğukta hareket edince çabuk terleme eğilimi: {terleme_metni}\n"
-        f"- Anlık Hava Olayı: {weather_status} (WMO Kodu: {wmo_code})\n"
-        f"- Anlık Gerçek Sıcaklık: {temp}°C\n"
-        f"- Anlık Hissedilen Sıcaklık (feels_like): {feels_like}°C\n"
-        f"- Anlık Rüzgar Hızı: {wind_speed} km/s{gust_str}\n"
-        f"- Bağıl Nem: %{humidity} | Anlık Yağış: {precipitation} mm\n\n"
-        f"Meteorolojik Ekipman Motorunun Tespit Ettiği Zorunlu Ekipman ve Ayakkabılar:\n"
+        f"- Boy: {user_data.boy} cm | Kilo: {user_data.kilo} kg (İç analiz için VKE: {vke})\n"
+        f"- Soğukta hareket edince çabuk terler mi?: {terleme_metni}\n"
+        f"- Anlık Hava Olayı: {weather_status}\n"
+        f"- Gerçek Sıcaklık: {temp}°C | Hissedilen Sıcaklık: {feels_like}°C\n"
+        f"- Rüzgar Hızı: {wind_speed} km/s{gust_str}\n"
+        f"- Nem: %{humidity} | Yağış: {precipitation} mm\n\n"
+        f"Terleme Stratejisi:\n- {terleme_talimati}\n\n"
+        f"Önerilmesi Gereken Ayakkabı ve Ekipmanlar:\n"
         f"- {equipment_advice}\n\n"
-        f"{hafiza_blogu}\n\n"
-        f"Görev: Bu verilere göre kullanıcıya hem termal dengeyi (iç, orta, dış katman) koruyacak "
-        f"hem de yukarıdaki zorunlu ekipman/ayakkabı tespitlerini (örneğin yağmurluysa şemsiye ve su geçirmez bot, "
-        f"karlıysa kaymaz tabanlı kışlık bot ve bere/eldiven, rüzgarlıysa rüzgarlık, güneşliyse güneş gözlüğü ve nefes alan sneaker vb.) "
-        f"doğrudan cümle içinde nedenleriyle belirten 4-5 cümlelik akıcı bir kombin ve ekipman önerisi yaz."
+        f"{hafiza_blogu}"
+        f"Görev: Bir arkadaşın anlatacağı kadar sade, doğal bir Türkçe ile 4-5 kısa cümlelik tek bir paragraf yaz. "
+        f"Her cümle kısa ve tek fikirli olsun. "
+        f"Metinde 'soğan', 'soğan sistemi', 'layering', '3-layering', 'wind-chill', 'bazal ısı üretimi', 'VKE', 'BMI' gibi teknik veya yabancı kelimeler KESİNLİKLE geçmesin. "
+        f"Geçmiş deneyim yoksa deneyim kaydı olmadığından hiç bahsetme. "
+        f"Son cümlende mutlaka bugünkü havaya uygun ayakkabı ve ekipman tavsiyesini belirt."
     )
 
     payload = {
@@ -1168,9 +1263,14 @@ async def generate_ai_recommendation(
                 errors_log.append(f"{model_name}: {repr(call_exc)}")
                 continue
 
-    raise HTTPException(
-        status_code=status.HTTP_502_BAD_GATEWAY,
-        detail=f"Gemini AI yanıt veremedi. Denenen modeller: {' | '.join(errors_log)}",
+    print(f"[Gemini API] Tüm modeller başarısız oldu, yerel öneri üretiliyor: {' | '.join(errors_log)}")
+    return _build_local_fallback_recommendation(
+        resolved_location=resolved_location,
+        feels_like=feels_like,
+        wind_speed=wind_speed,
+        weather_status=weather_status,
+        terleme_metni=terleme_metni,
+        equipment_advice=equipment_advice,
     )
 
 
@@ -1828,8 +1928,8 @@ def _to_custom_routine_out(item: UserCustomRoutine) -> CustomRoutineOut:
     lead_mins = int(getattr(item, "lead_minutes", 15) or 15)
     notify_time = _compute_minutes_before(item.routine_time, lead_mins)
     summary_msg = getattr(item, "notification_summary", None) or (
-        f"'{item.routine_title}' ({item.routine_time}) için hava durumuna ve VKE profiline uygun "
-        "nefes alan bir iç katman, fermuarlı orta katman ve rüzgar/yağışa karşı koruyucu dış katman tercih et."
+        f"'{item.routine_title}' ({item.routine_time}) için hava durumuna uygun "
+        "rahat bir iç kat, fermuarlı orta kat ve rüzgar veya yağışa karşı koruyucu dış kat tercih et."
     )
     return CustomRoutineOut(
         id=item.id,
@@ -1945,11 +2045,18 @@ async def create_custom_routine(
         )
         ai_short_summary = _shorten_to_3_4_sentences(full_ai_text)
     except Exception:
-        ai_short_summary = (
-            f"{sehir_val} konumunda '{payload.routine_title}' ({payload.routine_time}) rutinin için "
-            "termal dengeni koruyacak nefes alan bir iç katman, fermuarlı orta katman ve "
-            "hava durumuna uygun koruyucu dış katman tercih etmeni öneririm."
-        )
+        if str(terleme_val).strip().lower() in ("evet", "true", "1"):
+            ai_short_summary = (
+                f"{sehir_val} konumunda '{payload.routine_title}' ({payload.routine_time}) rutinin için "
+                "iç katta pamuklu yerine nemi dışarı taşıyan çabuk kuruyan bir üst giy. "
+                "Üzerine fermuarlı orta kat ve koruyucu dış kat alarak üç kat giyin."
+            )
+        else:
+            ai_short_summary = (
+                f"{sehir_val} konumunda '{payload.routine_title}' ({payload.routine_time}) rutinin için "
+                "hava sıcaklığına uygun rahat bir iç kat ve sıcak tutan orta kat tercih et. "
+                "Dışarı çıkarken rüzgar ve yağışa karşı koruyucu dış katını yanına al."
+            )
 
     new_routine = UserCustomRoutine(
         user_id=uid,
@@ -2300,10 +2407,18 @@ def _fold_tr(text_val: str) -> str:
     return s.translate(table).lower().replace("\u0307", "")
 
 
+def _clean_admin_name(raw_admin: str) -> str:
+    cleaned = (raw_admin or "").strip()
+    cleaned = re.sub(r"\s+(İli|Ili|Province|Governorate|Vilâyeti)$", "", cleaned, flags=re.IGNORECASE).strip()
+    if cleaned == "Türkiye Cumhuriyeti":
+        return "Türkiye"
+    return cleaned
+
+
 def _format_open_meteo_candidate(r: dict) -> GlobalLocationItem:
     name = (r.get("name") or "").strip()
-    admin1 = (r.get("admin1") or "").strip()
-    country = (r.get("country") or "").strip()
+    admin1 = _clean_admin_name(r.get("admin1") or "")
+    country = _clean_admin_name(r.get("country") or "")
     country_code = (r.get("country_code") or "").upper().strip()
     lat_v = float(r.get("latitude", 0.0))
     lon_v = float(r.get("longitude", 0.0))
@@ -2336,6 +2451,134 @@ def _format_open_meteo_candidate(r: dict) -> GlobalLocationItem:
     )
 
 
+async def _fetch_nominatim_candidates(query: str, client: httpx.AsyncClient) -> List[dict]:
+    """
+    Open-Meteo'nun eksik bıraktığı kentsel ilçeleri (Örn: Samsun Atakum, İlkadım, Canik,
+    Berlin Mitte, Paris Montmartre vb.) yakalamak için OpenStreetMap Nominatim araması yapar
+    ve Open-Meteo aday sözlüğü yapısına normalize eder.
+    """
+    try:
+        res = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": query,
+                "format": "jsonv2",
+                "addressdetails": 1,
+                "limit": 10,
+                "accept-language": "tr",
+            },
+            headers={"User-Agent": "OptiWearApp/1.6 (https://github.com/mihsanersoy/kiyafet-oneri-ai)"},
+        )
+        if res.status_code != 200:
+            return []
+        items = res.json()
+        if not isinstance(items, list):
+            return []
+
+        normalized: List[dict] = []
+        for item in items:
+            addr = item.get("address") or {}
+            place_name = (
+                addr.get("town")
+                or addr.get("city_district")
+                or addr.get("borough")
+                or addr.get("suburb")
+                or addr.get("municipality")
+                or addr.get("county")
+                or item.get("name")
+                or ""
+            ).strip()
+            admin1 = (
+                addr.get("province")
+                or addr.get("state")
+                or addr.get("city")
+                or addr.get("region")
+                or ""
+            ).strip()
+            country = (addr.get("country") or "").strip()
+            country_code = (addr.get("country_code") or "").upper().strip()
+
+            if not place_name:
+                continue
+
+            normalized.append(
+                {
+                    "name": place_name,
+                    "admin1": _clean_admin_name(admin1),
+                    "country": _clean_admin_name(country),
+                    "country_code": country_code,
+                    "latitude": float(item.get("lat", 0.0)),
+                    "longitude": float(item.get("lon", 0.0)),
+                }
+            )
+        return normalized
+    except Exception:
+        return []
+
+
+# Türkiye'nin büyükşehir merkez/önemli ilçeleri için hızlı tamamlama sözlüğü
+# (Kullanıcı sadece "Samsun" yazdığında Samsun merkez ilçelerinin de listede hemen çıkmasını sağlar)
+_PROVINCE_MAJOR_DISTRICTS = {
+    "samsun": [
+        ("Atakum", "Samsun", 41.3335, 36.2625),
+        ("İlkadım", "Samsun", 41.2867, 36.3300),
+        ("Canik", "Samsun", 41.2650, 36.3622),
+        ("Tekkeköy", "Samsun", 41.2117, 36.4600),
+        ("Bafra", "Samsun", 41.5678, 35.9069),
+        ("Çarşamba", "Samsun", 41.1981, 36.7219),
+        ("Terme", "Samsun", 41.2092, 36.9739),
+        ("Vezirköprü", "Samsun", 41.1436, 35.4547),
+        ("Havza", "Samsun", 40.9711, 35.6625),
+        ("Alaçam", "Samsun", 41.6108, 35.5956),
+        ("19 Mayıs", "Samsun", 41.4919, 36.0811),
+        ("Kavak", "Samsun", 41.0736, 36.0408),
+        ("Ladik", "Samsun", 40.9114, 35.8919),
+        ("Salıpazarı", "Samsun", 41.0814, 36.8350),
+        ("Ayvacık", "Samsun", 40.9906, 36.6344),
+        ("Asarcık", "Samsun", 41.0369, 36.2297),
+        ("Yakakent", "Samsun", 41.6339, 35.5289),
+    ],
+    "istanbul": [
+        ("Kadıköy", "İstanbul", 40.9903, 29.0292),
+        ("Beşiktaş", "İstanbul", 41.0428, 29.0075),
+        ("Üsküdar", "İstanbul", 41.0256, 29.0153),
+        ("Şişli", "İstanbul", 41.0605, 28.9872),
+        ("Bakırköy", "İstanbul", 40.9801, 28.8721),
+        ("Fatih", "İstanbul", 41.0186, 28.9397),
+        ("Sarıyer", "İstanbul", 41.1667, 29.0500),
+        ("Beyoğlu", "İstanbul", 41.0369, 28.9775),
+        ("Maltepe", "İstanbul", 40.9357, 29.1551),
+        ("Ataşehir", "İstanbul", 40.9833, 29.1278),
+    ],
+    "ankara": [
+        ("Çankaya", "Ankara", 39.9000, 32.8600),
+        ("Keçiören", "Ankara", 39.9917, 32.8625),
+        ("Yenimahalle", "Ankara", 39.9719, 32.8119),
+        ("Etimesgut", "Ankara", 39.9458, 32.6681),
+        ("Sincan", "Ankara", 39.9747, 32.5825),
+        ("Mamak", "Ankara", 39.9272, 32.9167),
+        ("Gölbaşı", "Ankara", 39.7919, 32.8069),
+    ],
+    "izmir": [
+        ("Konak", "İzmir", 38.4189, 27.1287),
+        ("Karşıyaka", "İzmir", 38.4597, 27.1156),
+        ("Bornova", "İzmir", 38.4697, 27.2219),
+        ("Buca", "İzmir", 38.3878, 27.1744),
+        ("Çeşme", "İzmir", 38.3228, 26.3061),
+        ("Urla", "İzmir", 38.3222, 26.7647),
+    ],
+    "antalya": [
+        ("Muratpaşa", "Antalya", 36.8850, 30.7250),
+        ("Konyaaltı", "Antalya", 36.8780, 30.6300),
+        ("Kepez", "Antalya", 36.9300, 30.7100),
+        ("Alanya", "Antalya", 36.5438, 31.9998),
+        ("Kaş", "Antalya", 36.2018, 29.6377),
+        ("Kemer", "Antalya", 36.5978, 30.5603),
+        ("Manavgat", "Antalya", 36.7867, 31.4431),
+    ],
+}
+
+
 @app.get(
     "/locations/search",
     response_model=List[GlobalLocationItem],
@@ -2343,11 +2586,12 @@ def _format_open_meteo_candidate(r: dict) -> GlobalLocationItem:
 )
 async def search_global_locations(q: str = ""):
     """
-    Akıllı Uluslararası & İlçe Konum Ayrıştırıcı (Open-Meteo Geocoding API, count=15, language=tr):
-    - Tek kelime ("Tekkeköy" veya "Samsun") yazıldığında doğrudan sonuçları döndürür.
-    - Birden fazla kelime ("samsun tekkekoy", "Tekkeköy Samsun", "ankara, sincan") yazıldığında
-      veya tam sorgudan sonuç dönmediğinde kelimeleri parçalar; hem son kelimeyi hem ilk kelimeyi
-      name olarak aratıp diğer kelimeyle admin1/country eşleşenleri en üste çıkarır.
+    Akıllı Uluslararası & İlçe Konum Ayrıştırıcı (Open-Meteo + OpenStreetMap Nominatim Hibrit):
+    - Tek kelime ("Atakum", "Tekkeköy" veya "Samsun") yazıldığında hem Open-Meteo'dan hem
+      gerektiğinde Nominatim ve ilçe dizininden sonuçları döndürür.
+    - İl adı yazıldığında (Örn: "Samsun") il merkeziyle birlikte o ilin ilçelerini de hemen listeler.
+    - Birden fazla kelime ("samsun atakum", "Tekkeköy Samsun", "berlin mitte") yazıldığında
+      kelimeleri parçalar; Open-Meteo ve Nominatim sonuçlarını birleştirip en alakalı ilçeyi en üste çıkarır.
     """
     query = _XSS_DANGEROUS_CHARS.sub("", (q or "").strip())
     if len(query) < 2:
@@ -2358,70 +2602,133 @@ async def search_global_locations(q: str = ""):
     transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
 
     async def _fetch_open_meteo(term: str, client: httpx.AsyncClient) -> List[dict]:
-        res = await client.get(
-            geo_url,
-            params={"name": term, "count": 15, "language": "tr", "format": "json"},
-        )
-        if res.status_code != 200:
+        try:
+            res = await client.get(
+                geo_url,
+                params={"name": term, "count": 15, "language": "tr", "format": "json"},
+            )
+            if res.status_code != 200:
+                return []
+            return res.json().get("results") or []
+        except Exception:
             return []
-        return res.json().get("results") or []
 
     try:
         async with httpx.AsyncClient(transport=transport, timeout=8.0) as client:
             raw_results: List[dict] = []
+            seen_names = set()
+
+            def _add_candidate(cand: dict):
+                nm = _fold_tr(cand.get("name") or "")
+                adm = _fold_tr(_clean_admin_name(cand.get("admin1") or ""))
+                cnt = _fold_tr(_clean_admin_name(cand.get("country") or ""))
+                dedup_key = (nm, adm, cnt)
+                if nm and dedup_key not in seen_names:
+                    seen_names.add(dedup_key)
+                    raw_results.append(cand)
+
+            folded_query = _fold_tr(query)
 
             if len(tokens) == 1:
-                raw_results = await _fetch_open_meteo(tokens[0], client)
+                tok_folded = _fold_tr(tokens[0])
+
+                # 1. Eğer aranan kelime büyükşehir/il veya ilçesiyle eşleşiyorsa önce yerel dizinden ekle
+                for prov_key, dist_list in _PROVINCE_MAJOR_DISTRICTS.items():
+                    if tok_folded == prov_key or prov_key.startswith(tok_folded):
+                        prov_title = dist_list[0][1]
+                        # Önce il merkezini ekle
+                        om_prov = await _fetch_open_meteo(prov_title, client)
+                        for r in om_prov[:1]:
+                            _add_candidate(r)
+                        # Ardından o ilin tüm ilçelerini ekle
+                        for d_name, p_name, d_lat, d_lon in dist_list:
+                            _add_candidate(
+                                {
+                                    "name": d_name,
+                                    "admin1": p_name,
+                                    "country": "Türkiye",
+                                    "country_code": "TR",
+                                    "latitude": d_lat,
+                                    "longitude": d_lon,
+                                }
+                            )
+                    else:
+                        for d_name, p_name, d_lat, d_lon in dist_list:
+                            if tok_folded in _fold_tr(d_name):
+                                _add_candidate(
+                                    {
+                                        "name": d_name,
+                                        "admin1": p_name,
+                                        "country": "Türkiye",
+                                        "country_code": "TR",
+                                        "latitude": d_lat,
+                                        "longitude": d_lon,
+                                    }
+                                )
+
+                # 2. Open-Meteo araması
+                om_single = await _fetch_open_meteo(tokens[0], client)
+                for r in om_single:
+                    _add_candidate(r)
+
+                # 3. Eğer Open-Meteo'dan yeterli/yerel sonuç gelmediyse Nominatim ile tamamla (Örn: "Atakum")
+                has_exact = any(_fold_tr(r.get("name") or "") == tok_folded for r in raw_results)
+                if len(raw_results) < 3 or not has_exact:
+                    nom_single = await _fetch_nominatim_candidates(tokens[0], client)
+                    for r in nom_single:
+                        _add_candidate(r)
             else:
-                # Önce tam sorguyu dene, ayrıca son kelime (ilçe) ve ilk kelime (il/ilçe) aramalarını yap
                 first_tok = tokens[0]
                 last_tok = tokens[-1]
                 first_folded = _fold_tr(first_tok)
                 last_folded = _fold_tr(last_tok)
 
+                # Yerel il+ilçe dizininde hızlı kontrol
+                for prov_key, dist_list in _PROVINCE_MAJOR_DISTRICTS.items():
+                    for d_name, p_name, d_lat, d_lon in dist_list:
+                        df = _fold_tr(d_name)
+                        if (first_folded in prov_key and last_folded in df) or (
+                            last_folded in prov_key and first_folded in df
+                        ):
+                            _add_candidate(
+                                {
+                                    "name": d_name,
+                                    "admin1": p_name,
+                                    "country": "Türkiye",
+                                    "country_code": "TR",
+                                    "latitude": d_lat,
+                                    "longitude": d_lon,
+                                }
+                            )
+
                 by_last = await _fetch_open_meteo(last_tok, client)
                 by_first = await _fetch_open_meteo(first_tok, client)
+                nom_multi = await _fetch_nominatim_candidates(query, client)
 
                 scored_candidates: List[tuple] = []
-                seen_keys = set()
-
-                # 1. Son kelime (tekkekoy) name olarak aratıldı -> ilk kelime (samsun) admin1/country eşleşmesi
-                for r in by_last:
-                    key = (round(float(r.get("latitude", 0)), 3), round(float(r.get("longitude", 0)), 3))
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    adm = _fold_tr(r.get("admin1") or "")
-                    cnt = _fold_tr(r.get("country") or "")
-                    nm = _fold_tr(r.get("name") or "")
-                    score = 0
-                    if first_folded in adm or first_folded in cnt:
-                        score += 100
-                    if last_folded in nm:
-                        score += 50
-                    scored_candidates.append((score, r))
-
-                # 2. Tersi ihtimal: İlk kelime (tekkekoy) name olarak aratıldı -> ikinci kelime (samsun) admin1/country eşleşmesi
-                for r in by_first:
-                    key = (round(float(r.get("latitude", 0)), 3), round(float(r.get("longitude", 0)), 3))
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    adm = _fold_tr(r.get("admin1") or "")
-                    cnt = _fold_tr(r.get("country") or "")
-                    nm = _fold_tr(r.get("name") or "")
-                    score = 0
-                    if last_folded in adm or last_folded in cnt:
-                        score += 100
-                    if first_folded in nm:
-                        score += 50
-                    scored_candidates.append((score, r))
+                for source_list in (nom_multi, by_last, by_first):
+                    for r in source_list:
+                        adm = _fold_tr(_clean_admin_name(r.get("admin1") or ""))
+                        cnt = _fold_tr(_clean_admin_name(r.get("country") or ""))
+                        nm = _fold_tr(r.get("name") or "")
+                        score = 0
+                        if (first_folded in adm or first_folded in cnt) and last_folded in nm:
+                            score += 150
+                        elif (last_folded in adm or last_folded in cnt) and first_folded in nm:
+                            score += 150
+                        elif first_folded in adm or last_folded in adm:
+                            score += 80
+                        elif last_folded in nm or first_folded in nm:
+                            score += 50
+                        scored_candidates.append((score, r))
 
                 scored_candidates.sort(key=lambda x: x[0], reverse=True)
                 high_matches = [r for sc, r in scored_candidates if sc >= 100]
-                raw_results = high_matches if high_matches else [r for _, r in scored_candidates[:15]]
+                chosen_pool = high_matches if high_matches else [r for _, r in scored_candidates]
+                for r in chosen_pool:
+                    _add_candidate(r)
 
-            return [_format_open_meteo_candidate(r) for r in raw_results[:15]]
+            return [_format_open_meteo_candidate(r) for r in raw_results[:18]]
     except Exception:
         return []
 
@@ -2532,6 +2839,290 @@ async def check_hourly_weather_shift(
 # ==========================================
 # 5. SEYAHAT / BAVUL HAZIRLAMA MODU (POST /recommendation/travel)
 # ==========================================
+TRAVEL_SYSTEM_INSTRUCTION = (
+    "Sen OptiWear'ın çok günlük seyahat valizi ve giyim planlama danışmanısın. "
+    "Görevin; kullanıcının gideceği şehrin günlük hava tahminlerini (en düşük/en yüksek sıcaklık, rüzgar hızı, günlük hava olayı), "
+    "boy/kilo bilgilerini, soğukta hareket edince çabuk terleme eğilimini ('Evet' veya 'Hayır') ve varsa gerçek geçmiş deneyimlerini "
+    "analiz ederek mobil ekranda rahat okunan, pratik bir bavul listesi hazırlamaktır.\n\n"
+    "Çıktı Yapısı (ZORUNLU):\n"
+    "1. Genel Özet: İlk 1-2 kısa cümlede seyahat boyunca beklenen en düşük/en yüksek sıcaklık aralığını ve genel hava durumunu özetle (ortalama sıcaklığı hissedilen sıcaklık gibi sunma).\n"
+    "2. Bavula koy:\n"
+    "   Altında '• ' ile başlayan 5-8 kısa maddelik net bir liste ver (iç katlar, orta/dış katlar, pantolon, ayakkabı ve ekipman).\n"
+    "3. Dikkat edilecek günler:\n"
+    "   Eğer günler arasında belirgin bir hava farkı veya yağış/kar/rüzgar/dolu varsa, 'Dikkat edilecek günler:' satırının altında "
+    "yalnızca farklı olan günleri veya tarih gruplarını '• ' ile yaz (örn: '• 3-5 Aralık: Yağmur bekleniyor, şemsiye ve su geçirmez bot al.'). "
+    "Her günü tek tek yazma, benzer günleri grupla. Tüm günler tamamen aynıysa bu bölümü ekleme.\n\n"
+    "Dil ve İçerik Kuralları (ÇOK ÖNEMLİ):\n"
+    "- Markdown başlığı (#, ##, **), tablo veya numaralı liste KULLANMA; yalnızca düz satır başları ve '• ' maddeleri kullan.\n"
+    "- Metinde 'soğan', 'soğan sistemi', 'layering', '3-layering', 'wind-chill', 'bazal ısı', 'bazal ısı üretimi', 'VKE', 'BMI', "
+    "'waterproof', 'Gore-Tex', 'Vibram', 'hardshell', 'softshell' gibi teknik veya yabancı terimler KESİNLİKLE geçmesin. "
+    "'kat kat giyin', 'iç kat / orta kat / dış kat', 'su geçirmez', 'kaymaz tabanlı' gibi sade Türkçe kullan.\n"
+    "- Terleme eğilimi 'Evet' ise: Çıkarılıp giyilebilen kat kat giyim öner; iç katta pamuklu önerme, nemi dışarı taşıyan çabuk kuruyan sentetik veya merino yün öner.\n"
+    "- Terleme eğilimi 'Hayır' ise: Boy/kilo oranı yüksek olsa bile terlediğini VARSAYMA ve 'yüksek ısı üretimin nedeniyle terlersin' gibi çelişkili cümleler kurma.\n"
+    "- Ekipman Kuralı: Şemsiye, su geçirmez bot, kaymaz kışlık bot, rüzgarlık veya güneş gözlüğü gibi ekipmanları SADECE ilgili hava olayı (Yağmurlu, Karlı, Rüzgarlı, Güneşli, Soğuk/Ayaz, Dolu) gerçekten günlük tahmin listesinde varsa öner. Tahminde olmayan hava olayı için ekipman önerme.\n"
+    "- Geçmiş deneyim yoksa deneyim kaydı olmadığından bahsetme.\n"
+    "- Gün sayısı artsa bile metin orantısız uzamasın; toplam yanıt 850 karakteri geçmesin, cümleler kısa ve sade olsun."
+)
+
+
+def _summarize_notable_travel_days(day_forecasts: List[TravelDayForecast]) -> List[str]:
+    """
+    Günlük tahmin listesindeki yağışlı, karlı, dolu, rüzgarlı veya sert soğuk günleri
+    ardışık tarih aralıkları halinde gruplar (her günü tek tek yazmaz).
+    """
+    if not day_forecasts:
+        return []
+
+    groups: List[tuple[str, str, str]] = []
+    for d in day_forecasts:
+        status_val = d.hava_durumu_durumu
+        note = ""
+        if status_val == "Yağmurlu":
+            if d.ruzgar_hizi >= 25.0:
+                note = "Yağmur ve sert rüzgar var, kapüşonlu su geçirmez yağmurluk ve su geçirmez bot giy."
+            else:
+                note = "Yağmur bekleniyor, şemsiye ve su geçirmez ayakkabı/bot hazır bulundur."
+        elif status_val == "Karlı":
+            note = "Kar yağışı bekleniyor, kaymaz tabanlı su geçirmez kışlık bot, bere ve eldiven kullan."
+        elif status_val == "Dolu":
+            note = "Fırtına ve dolu riski var, sağlam kapüşonlu su geçirmez mont ve su geçirmez bot tercih et."
+        elif status_val == "Rüzgarlı" or d.ruzgar_hizi >= 22.0:
+            note = f"Rüzgar etkili ({d.ruzgar_hizi} km/s), rüzgarı kesen kapüşonlu rüzgarlık al."
+        elif status_val == "Soğuk/Ayaz" or d.min_sicaklik <= 4.0:
+            note = f"Sıcaklık {d.min_sicaklik}°C'ye düşüyor, kalın tabanlı bot, bere ve eldiven giy."
+
+        if note:
+            if groups and groups[-1][2] == note:
+                groups[-1] = (groups[-1][0], d.tarih, note)
+            else:
+                groups.append((d.tarih, d.tarih, note))
+
+    lines: List[str] = []
+    for start_t, end_t, note in groups[:4]:
+        date_label = start_t if start_t == end_t else f"{start_t} / {end_t}"
+        lines.append(f"• {date_label}: {note}")
+    return lines
+
+
+def _build_local_travel_fallback_recommendation(
+    resolved_city: str,
+    day_forecasts: List[TravelDayForecast],
+    terleme_metni: str,
+) -> str:
+    """
+    Gemini AI'a ulaşılamadığında seyahat valizi için aynı yapıyı (Genel özet,
+    'Bavula koy:' listesi ve varsa 'Dikkat edilecek günler:') ve sade dil kurallarını izleyen yerel metin üretir.
+    """
+    if not day_forecasts:
+        return f"{resolved_city} seyahatin için hava durumuna uygun rahat kıyafetler ve yürüyüş ayakkabısı almanı öneririm."
+
+    overall_min = min(d.min_sicaklik for d in day_forecasts)
+    overall_max = max(d.max_sicaklik for d in day_forecasts)
+    max_wind = max(d.ruzgar_hizi for d in day_forecasts)
+    statuses = {d.hava_durumu_durumu for d in day_forecasts}
+    status_list_str = ", ".join(sorted(statuses)).lower()
+
+    summary = (
+        f"{resolved_city} seyahatinde {len(day_forecasts)} gün boyunca sıcaklıklar en düşük {overall_min}°C "
+        f"ile en yüksek {overall_max}°C arasında değişecek ve genel olarak {status_list_str} bir hava hakim olacak."
+    )
+
+    items: List[str] = []
+    if terleme_metni == "Evet":
+        items.append("• İç kat için teri tutmayan, nemi dışarı taşıyan sentetik veya merino yün tişörtler")
+        items.append("• Isındığında kolayca çıkarıp giyebileceğin fermuarlı polar veya orta kat hırka")
+    else:
+        if overall_min <= 10.0:
+            items.append("• Sıcak tutan rahat iç kat üstler ve orta kalınlıkta kazak veya sweatshirt")
+        else:
+            items.append("• Gün boyu rahat ettirecek hafif ve hava alan üstler")
+
+    if "Karlı" in statuses or "Soğuk/Ayaz" in statuses or overall_min <= 5.0:
+        items.append("• Soğuğu ve rüzgarı geçirmeyen kışlık kalın dış kat mont")
+        items.append("• Soğuğu zeminden kesen kaymaz/kalın tabanlı kışlık bot, bere, eldiven ve boyunluk")
+    elif "Yağmurlu" in statuses or "Dolu" in statuses:
+        items.append("• Yağışa karşı kapüşonlu su geçirmez dış kat yağmurluk veya mont")
+        if max_wind < 25.0:
+            items.append("• Yağmurlu günler için sağlam şemsiye")
+        items.append("• Ayakları kuru tutacak su geçirmez bot veya su geçirmeyen yürüyüş ayakkabısı")
+    elif "Rüzgarlı" in statuses or max_wind >= 20.0:
+        items.append("• Rüzgarı kesen kapüşonlu rüzgarlık")
+        items.append("• Yürüyüşe uygun kapalı ve rahat ayakkabı")
+    else:
+        if overall_min < 15.0:
+            items.append("• Sabah ve akşam serinliği için fermuarlı ceket veya ince dış kat")
+        items.append("• Gün boyu yürüyüşe uygun rahat ayakkabı")
+
+    if "Güneşli" in statuses and overall_max >= 13.0:
+        items.append("• Açık ve güneşli saatler için güneş gözlüğü")
+
+    items.append("• Seyahat süresine yetecek yedek çorap ve rahat pantolonlar")
+
+    notable_lines = _summarize_notable_travel_days(day_forecasts)
+    parts = [summary, "\nBavula koy:\n" + "\n".join(items[:7])]
+    if notable_lines:
+        parts.append("\nDikkat edilecek günler:\n" + "\n".join(notable_lines))
+
+    return "\n".join(parts)[:900]
+
+
+async def generate_travel_ai_recommendation(
+    resolved_city: str,
+    day_forecasts: List[TravelDayForecast],
+    boy: float,
+    kilo: float,
+    vke: float,
+    terleme_egilimi: Union[str, bool],
+    past_scenarios: List[str],
+) -> str:
+    """
+    Çok günlük seyahat valizi için ayrı sistem talimatı (TRAVEL_SYSTEM_INSTRUCTION) ve
+    günlük hava/ekipman özetiyle Gemini AI çağrısı yapar; hata durumunda yerel seyahat yedeğine düşer.
+    """
+    if isinstance(terleme_egilimi, bool):
+        terleme_metni = "Evet" if terleme_egilimi else "Hayır"
+    else:
+        terleme_metni = (
+            "Evet"
+            if str(terleme_egilimi).strip().lower() in ("evet", "true", "1")
+            else "Hayır"
+        )
+
+    load_dotenv(override=True)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ" or not day_forecasts:
+        return _build_local_travel_fallback_recommendation(
+            resolved_city=resolved_city,
+            day_forecasts=day_forecasts,
+            terleme_metni=terleme_metni,
+        )
+
+    overall_min = min(d.min_sicaklik for d in day_forecasts)
+    overall_max = max(d.max_sicaklik for d in day_forecasts)
+    max_wind = max(d.ruzgar_hizi for d in day_forecasts)
+    statuses = sorted({d.hava_durumu_durumu for d in day_forecasts})
+
+    rain_days = [d.tarih for d in day_forecasts if d.hava_durumu_durumu == "Yağmurlu"]
+    snow_days = [d.tarih for d in day_forecasts if d.hava_durumu_durumu == "Karlı"]
+    hail_days = [d.tarih for d in day_forecasts if d.hava_durumu_durumu == "Dolu"]
+    wind_days = [d.tarih for d in day_forecasts if d.hava_durumu_durumu == "Rüzgarlı" or d.ruzgar_hizi >= 20.0]
+    cold_days = [d.tarih for d in day_forecasts if d.hava_durumu_durumu == "Soğuk/Ayaz" or d.min_sicaklik <= 5.0]
+    sunny_days = [d.tarih for d in day_forecasts if d.hava_durumu_durumu == "Güneşli"]
+
+    required_equipments: List[str] = []
+    if snow_days:
+        required_equipments.append(f"Karlı günler ({', '.join(snow_days)}) için kaymaz tabanlı su geçirmez kışlık bot, bere ve eldiven")
+    if hail_days:
+        required_equipments.append(f"Dolu/fırtınalı günler ({', '.join(hail_days)}) için kapüşonlu su geçirmez sağlam mont ve su geçirmez bot")
+    if rain_days:
+        required_equipments.append(f"Yağmurlu günler ({', '.join(rain_days)}) için şemsiye, su geçirmez dış kat ve su geçirmez ayakkabı/bot")
+    if wind_days:
+        required_equipments.append(f"Rüzgarlı günler ({', '.join(wind_days)}) için rüzgarı kesen kapüşonlu rüzgarlık")
+    if cold_days and not snow_days:
+        required_equipments.append(f"Soğuk günler ({', '.join(cold_days)}) için kalın tabanlı bot, bere, eldiven ve boyunluk")
+    if sunny_days:
+        required_equipments.append("Güneşli günler için güneş gözlüğü ve rahat yürüyüş ayakkabısı")
+    if not required_equipments:
+        required_equipments.append("Yürüyüşe uygun rahat ayakkabı ve akşam serinliği için hafif dış kat")
+
+    days_summary = "\n".join(
+        f"  - {d.tarih}: En düşük {d.min_sicaklik}°C, En yüksek {d.max_sicaklik}°C, "
+        f"Rüzgar: {d.ruzgar_hizi} km/s, Hava: {d.hava_durumu_durumu}"
+        for d in day_forecasts
+    )
+
+    if past_scenarios:
+        scenarios_block = (
+            "Kullanıcının Gerçek Geçmiş Deneyimleri:\n"
+            + "\n".join(f"  - \"{s}\"" for s in past_scenarios)
+            + "\n\n"
+        )
+    else:
+        scenarios_block = ""
+
+    if terleme_metni == "Evet":
+        terleme_rule = (
+            "Kullanıcı soğukta hareket edince çabuk terlediğini belirtti ('Evet'). "
+            "Kalın tek parça yerine çıkarılıp giyilebilen kat kat giyim (iç kat, orta kat, dış kat) öner. "
+            "İç katta pamuk önerme; nemi dışarı taşıyan çabuk kuruyan sentetik veya merino yün öner."
+        )
+    else:
+        terleme_rule = (
+            "Kullanıcı çabuk terlemediğini belirtti ('Hayır'). "
+            "Boy/kilo oranı yüksek olsa bile terlediğini varsayma ve 'terlersin' deme; doğrudan hava sıcaklığına göre rahat kıyafetler öner."
+        )
+
+    user_prompt = (
+        f"Seyahat Bilgileri:\n"
+        f"- Hedef Konum: {resolved_city}\n"
+        f"- Tahmin Edilen Gün Sayısı: {len(day_forecasts)} gün ({day_forecasts[0].tarih} ile {day_forecasts[-1].tarih} arası)\n"
+        f"- Genel Sıcaklık Aralığı: En düşük {overall_min}°C, En yüksek {overall_max}°C\n"
+        f"- En Güçlü Rüzgar: {max_wind} km/s\n"
+        f"- Görülen Hava Olayları: {', '.join(statuses)}\n"
+        f"- Fiziksel Bilgiler: Boy {boy} cm, Kilo {kilo} kg (İç analiz VKE: {vke})\n"
+        f"- Soğukta hareket edince çabuk terler mi?: {terleme_metni}\n\n"
+        f"Terleme Kuralı:\n- {terleme_rule}\n\n"
+        f"Sadece Tahminde Geçtiği İçin Önerilecek Ekipmanlar:\n- "
+        + "\n- ".join(required_equipments)
+        + f"\n\nGün Gün Hava Tahmini:\n{days_summary}\n\n"
+        f"{scenarios_block}"
+        "Görev: Yukarıdaki çıktı yapısına uyarak:\n"
+        "1) 1-2 kısa cümlelik genel özet (en düşük/en yüksek sıcaklık aralığı ve genel hava),\n"
+        "2) 'Bavula koy:' altında 5-8 kısa '• ' maddesi,\n"
+        "3) Günler arası belirgin fark veya yağış/rüzgar varsa 'Dikkat edilecek günler:' altında benzer günleri gruplayan kısa '• ' maddeleri yaz.\n"
+        "Toplam metin 850 karakteri geçmesin. 'soğan', 'layering', 'wind-chill', 'bazal ısı', 'VKE' gibi terimleri kesinlikle kullanma."
+    )
+
+    payload = {
+        "system_instruction": {
+            "parts": [{"text": TRAVEL_SYSTEM_INSTRUCTION}],
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": user_prompt}],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.6,
+            "maxOutputTokens": 650,
+        },
+    }
+
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+
+    global _LAST_WORKING_GEMINI_MODEL
+    transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
+    async with httpx.AsyncClient(transport=transport, timeout=8.0) as client:
+        models_to_try: List[str] = []
+        if _LAST_WORKING_GEMINI_MODEL:
+            models_to_try.append(_LAST_WORKING_GEMINI_MODEL)
+        for pref in PREFERRED_MODELS:
+            if pref not in models_to_try:
+                models_to_try.append(pref)
+
+        for model_name in models_to_try[:5]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+            try:
+                res = await client.post(url, headers=headers, json=payload)
+                if res.status_code == 200:
+                    text = _extract_gemini_text(res.json())
+                    if text:
+                        _LAST_WORKING_GEMINI_MODEL = model_name
+                        return text.strip()[:920]
+            except Exception:
+                continue
+
+    return _build_local_travel_fallback_recommendation(
+        resolved_city=resolved_city,
+        day_forecasts=day_forecasts,
+        terleme_metni=terleme_metni,
+    )
+
+
 @app.post(
     "/recommendation/travel",
     response_model=TravelRecommendationResponse,
@@ -2545,11 +3136,36 @@ async def create_travel_packing_recommendation(
 ):
     """
     Hedef şehir ve başlangıç-bitiş tarihleri için Open-Meteo daily parametreleriyle
-    çok günlük hava durumu verisini çeker ve Gemini AI ile kullanıcının VKE/terleme
-    profiline uygun seyahat valizi ve kombin listesi hazırlar.
+    çok günlük (en fazla 16 gün) hava durumu verisini çeker ve seyahate özel prompt ile
+    kullanıcının terleme profiline uygun seyahat valizi hazırlar.
     """
-    rate_limiter.check(request, bucket="travel_recommendation", max_requests=10, window_seconds=60)
+    rate_limiter.check(request, bucket="travel_recommendation", max_requests=15, window_seconds=60)
 
+    start_d = date.fromisoformat(payload.baslangic_tarihi.strip())
+    end_d = date.fromisoformat(payload.bitis_tarihi.strip())
+    today_d = (datetime.utcnow() + timedelta(hours=3)).date()
+    max_horizon_d = today_d + timedelta(days=15)  # Bugün dahil toplam 16 günlük tahmin penceresi
+
+    if start_d > max_horizon_d:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"Hava durumu tahmin penceresi bugünden itibaren en fazla 16 gündür "
+                f"(Son tahmin tarihi: {max_horizon_d.isoformat()}). Seçilen başlangıç tarihi bu pencerenin dışındadır."
+            ),
+        )
+
+    tahmin_notu: Optional[str] = None
+    effective_end_d = end_d
+    if end_d > max_horizon_d:
+        effective_end_d = max_horizon_d
+        clipped_days = (effective_end_d - start_d).days + 1
+        tahmin_notu = (
+            f"Hava durumu tahmin penceresi 16 gün olduğu için seçtiğiniz aralığın "
+            f"ilk {clipped_days} günü ({start_d.isoformat()} - {effective_end_d.isoformat()}) gösteriliyor."
+        )
+
+    expected_days = (effective_end_d - start_d).days + 1
     transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
     search_query = (payload.hedef_ilce or "").strip() or payload.hedef_sehir.strip()
 
@@ -2567,13 +3183,23 @@ async def create_travel_packing_recommendation(
                 "https://geocoding-api.open-meteo.com/v1/search",
                 params={"name": search_query, "count": 5, "language": "tr", "format": "json"},
             )
-            candidates = geo_res.json().get("results") or []
+            candidates = geo_res.json().get("results") if geo_res.status_code == 200 else []
+            candidates = candidates or []
+            if not candidates and payload.hedef_ilce:
+                nom_cands = await _fetch_nominatim_candidates(
+                    f"{payload.hedef_sehir.strip()} {payload.hedef_ilce.strip()}",
+                    client,
+                )
+                candidates = nom_cands
             if not candidates and payload.hedef_ilce:
                 geo_res = await client.get(
                     "https://geocoding-api.open-meteo.com/v1/search",
                     params={"name": payload.hedef_sehir.strip(), "count": 5, "language": "tr", "format": "json"},
                 )
-                candidates = geo_res.json().get("results") or []
+                candidates = (geo_res.json().get("results") if geo_res.status_code == 200 else []) or []
+            if not candidates:
+                nom_cands = await _fetch_nominatim_candidates(search_query, client)
+                candidates = nom_cands
 
             if not candidates:
                 raise HTTPException(
@@ -2590,26 +3216,21 @@ async def create_travel_packing_recommendation(
                 else (best.get("name") or payload.hedef_sehir.strip())
             )
 
-        # Open-Meteo Daily API çağrısı (Tarih aralığı destekli, aralık dışıysa 7 günlük tahmin)
+        # Open-Meteo Daily API çağrısı (kullanıcının tarihlerini yok sayan forecast_days=5 fallback'i kaldırıldı)
         meteo_params = {
             "latitude": lat_val,
             "longitude": lon_val,
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max",
             "timezone": "auto",
-            "start_date": payload.baslangic_tarihi.strip(),
-            "end_date": payload.bitis_tarihi.strip(),
+            "start_date": start_d.isoformat(),
+            "end_date": effective_end_d.isoformat(),
         }
         meteo_res = await client.get("https://api.open-meteo.com/v1/forecast", params=meteo_params)
-        if meteo_res.status_code != 200:
-            # Eğer seçilen tarih Open-Meteo 16 günlük penceresi dışındaysa 5 günlük tahmine düş
-            fallback_params = {
-                "latitude": lat_val,
-                "longitude": lon_val,
-                "daily": "weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max",
-                "timezone": "auto",
-                "forecast_days": 5,
-            }
-            meteo_res = await client.get("https://api.open-meteo.com/v1/forecast", params=fallback_params)
+        print(
+            f"[TRAVEL] Open-Meteo Daily İstek: start={start_d.isoformat()}, end={effective_end_d.isoformat()}, "
+            f"beklenen_gun={expected_days} -> HTTP {meteo_res.status_code}",
+            flush=True,
+        )
 
         daily = meteo_res.json().get("daily") if meteo_res.status_code == 200 else {}
         daily = daily or {}
@@ -2620,12 +3241,14 @@ async def create_travel_packing_recommendation(
         codes = daily.get("weather_code") or []
 
         day_forecasts: List[TravelDayForecast] = []
-        for idx in range(min(len(dates), 10)):
+        for idx in range(min(len(dates), 16)):
+            if max_temps[idx] is None or min_temps[idx] is None:
+                continue
             d_str = str(dates[idx])
             t_max = round(float(max_temps[idx]), 1)
             t_min = round(float(min_temps[idx]), 1)
-            w_max = round(float(winds[idx]), 1)
-            c_val = int(codes[idx])
+            w_max = round(float(winds[idx] or 0.0), 1)
+            c_val = int(codes[idx] or 0)
             status_label = map_wmo_weather_code(c_val, (t_max + t_min) / 2.0, w_max)
             day_forecasts.append(
                 TravelDayForecast(
@@ -2638,8 +3261,9 @@ async def create_travel_packing_recommendation(
                 )
             )
 
-        # Open-Meteo 429 döndüyse yedek canlı hava durumundan seyahat günlerini üret
+        # Open-Meteo 429 veya bağlantı kesintisi döndüyse seçilen tüm günler (expected_days) boyunca yedek üret
         if not day_forecasts:
+            print(f"[TRAVEL] Ana çağrıdan veri dönmedi (HTTP {meteo_res.status_code}), {expected_days} günlük yedek üretiliyor.", flush=True)
             fb = await _fetch_fallback_weather_by_coords(
                 client=client,
                 lat=float(lat_val),
@@ -2647,8 +3271,8 @@ async def create_travel_packing_recommendation(
                 resolved_label=resolved_city,
             )
             base_t = fb["temp"]
-            for i in range(4):
-                d_label = (datetime.utcnow() + timedelta(days=i)).strftime("%Y-%m-%d")
+            for i in range(min(expected_days, 16)):
+                d_label = (start_d + timedelta(days=i)).isoformat()
                 day_forecasts.append(
                     TravelDayForecast(
                         tarih=d_label,
@@ -2659,6 +3283,11 @@ async def create_travel_packing_recommendation(
                         hava_durumu_durumu=fb["weather_status"],
                     )
                 )
+
+    if len(day_forecasts) < expected_days and not tahmin_notu:
+        tahmin_notu = (
+            f"Hava durumu servisi seçilen aralığın ilk {len(day_forecasts)} günü için tahmin verisi sundu."
+        )
 
     boy_m = payload.boy / 100.0
     vke = round(payload.kilo / (boy_m ** 2), 2)
@@ -2671,67 +3300,27 @@ async def create_travel_packing_recommendation(
         scenario_q = scenario_q.filter(UserScenario.user_id.is_(None))
     past_scenarios = [r.scenario_text for r in scenario_q.order_by(UserScenario.id.desc()).limit(10).all()]
 
-    days_summary = "\n".join(
-        f"- {d.tarih}: En düşük {d.min_sicaklik}°C, En yüksek {d.max_sicaklik}°C, "
-        f"Rüzgar: {d.ruzgar_hizi} km/s, Hava Olayı: {d.hava_durumu_durumu}"
-        for d in day_forecasts
-    )
-    scenarios_summary = (
-        "\n".join(f"- {s}" for s in past_scenarios)
-        if past_scenarios
-        else "- Kayıtlı geçmiş senaryo bulunmuyor."
-    )
-
-    travel_prompt = (
-        f"Kullanıcı {payload.baslangic_tarihi} ile {payload.bitis_tarihi} tarihleri arasında "
-        f"'{resolved_city}' konumuna seyahat edecek.\n"
-        f"Fiziksel Profili: Boy {payload.boy} cm, Kilo {payload.kilo} kg, VKE: {vke}, "
-        f"Hareket edince çabuk terleme eğilimi: {payload.terleme_egilimi}.\n"
-        f"Geçmiş Termal Deneyimleri:\n{scenarios_summary}\n\n"
-        f"Seyahat Günlerinin Hava Tahmini:\n{days_summary}\n\n"
-        "Görev: Bu kişinin profiline, VKE değerine ve gideceği şehirdeki günlük hava/rüzgar/yağış "
-        "durumuna uygun olarak pratik bir seyahat valizi (bavul) hazırlama listesi, günlere göre "
-        "katmanlı kombin stratejisi VE bavula konulması zorunlu ayakkabı/ekipmanları (yağmurlu gün varsa şemsiye "
-        "ve su geçirmez bot, karlı/soğuk gün varsa kaymaz tabanlı kışlık bot ve bere/eldiven, rüzgarlı gün varsa "
-        "rüzgarlık, güneşli gün varsa güneş gözlüğü ve nefes alan yürüyüş ayakkabısı) hazırla. "
-        "Yanıtını akıcı ve net Türkçe olarak 4-6 cümlede sun."
-    )
-
-    dummy_req = RecommendationRequest(
-        sehir=resolved_city,
-        ilce="",
+    valiz_metni = await generate_travel_ai_recommendation(
+        resolved_city=resolved_city,
+        day_forecasts=day_forecasts,
         boy=payload.boy,
         kilo=payload.kilo,
-        terleme_egilimi=payload.terleme_egilimi,
-        gecmis_senaryolar=[travel_prompt],
-    )
-    avg_temp = (
-        round(sum((d.max_sicaklik + d.min_sicaklik) / 2.0 for d in day_forecasts) / len(day_forecasts), 1)
-        if day_forecasts
-        else 15.0
-    )
-    max_wind = max((d.ruzgar_hizi for d in day_forecasts), default=10.0)
-    primary_status = day_forecasts[0].hava_durumu_durumu if day_forecasts else "Güneşli"
-
-    valiz_metni = await generate_ai_recommendation(
-        user_data=dummy_req,
-        resolved_location=f"{resolved_city} ({len(day_forecasts)} Günlük Seyahat Valizi)",
-        temp=avg_temp,
-        feels_like=avg_temp,
-        wind_speed=max_wind,
-        weather_status=primary_status,
         vke=vke,
-        past_scenarios=[travel_prompt],
+        terleme_egilimi=payload.terleme_egilimi,
+        past_scenarios=past_scenarios,
     )
+
+    actual_end_date = day_forecasts[-1].tarih if day_forecasts else effective_end_d.isoformat()
 
     return TravelRecommendationResponse(
         hedef_sehir=resolved_city,
-        baslangic_tarihi=payload.baslangic_tarihi,
-        bitis_tarihi=payload.bitis_tarihi,
+        baslangic_tarihi=start_d.isoformat(),
+        bitis_tarihi=actual_end_date,
         gun_sayisi=len(day_forecasts),
         vke=vke,
         gunluk_tahminler=day_forecasts,
         valiz_onerisi=valiz_metni,
+        tahmin_notu=tahmin_notu,
     )
 
 

@@ -77,9 +77,9 @@ const List<OnboardingSection> kOptiWearOnboardingSections = [
       OnboardingCardData(
         title: 'Kişiselleştirilmiş Kombin Önerisi',
         description:
-            'Boy, kilo, hareket halindeyken terleme eğiliminiz ve bulunduğunuz yerin hissedilen sıcaklığı birlikte değerlendirilir. Hava durumuna göre katmanlı giyim, şemsiye veya su geçirmez bot gibi ekipmanlar önerilir.',
+            'Boy, kilo, soğukta hareket edince terleme eğiliminiz ve bulunduğunuz yerin hissedilen sıcaklığı birlikte değerlendirilir. Hava durumuna göre kat kat giyim, şemsiye veya su geçirmez bot gibi ekipmanlar önerilir.',
         semanticsLabel:
-            'Kombin önerisi önizlemesi: Konum, boy, kilo ve hissedilen sıcaklığa göre katmanlı giyim ve ekipman önerisi kartı.',
+            'Kombin önerisi önizlemesi: Konum, boy, kilo ve hissedilen sıcaklığa göre giyim ve ekipman önerisi kartı.',
         assetPath: 'assets/onboarding/outfit_recommendation.webp',
         previewType: OnboardingPreviewType.outfitRecommendation,
       ),
@@ -316,7 +316,7 @@ class OnboardingCardPreviewWidget extends StatelessWidget {
             _mockInfoBox(
               ow,
               text:
-                  'Nefes alan iç katman üzerine fermuarlı polar giy; dışarı çıkarken su geçirmez bot ve şemsiyeni yanına al.',
+                  'Çabuk kuruyan iç kat üzerine fermuarlı orta kat giy; dışarı çıkarken su geçirmez bot ve şemsiyeni yanına al.',
             ),
           ],
         );

@@ -10,6 +10,9 @@ class SecureStorageService {
   static const _keyUserFullName = 'optiwear_user_full_name';
   static const _keyOnboardingPrefix = 'optiwear_onboarding_completed_';
   static const _keyCustomApiBaseUrl = 'optiwear_custom_api_base_url';
+  static const _keyLocalHeight = 'optiwear_local_height';
+  static const _keyLocalWeight = 'optiwear_local_weight';
+  static const _keyLocalSweating = 'optiwear_local_sweating';
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
     aOptions: AndroidOptions(
@@ -87,5 +90,31 @@ class SecureStorageService {
     } else {
       await _storage.write(key: _keyCustomApiBaseUrl, value: cleaned);
     }
+  }
+
+  /// Fiziksel profil ve terleme tercihini cihazda da yedek olarak saklar
+  /// (Giriş yapmamış veya çevrimdışı durumlarda da tercihin korunmasını sağlar)
+  Future<void> saveLocalPhysicalPreferences({
+    required double boy,
+    required double kilo,
+    required String terlemeEgilimi,
+  }) async {
+    await _storage.write(key: _keyLocalHeight, value: boy.toString());
+    await _storage.write(key: _keyLocalWeight, value: kilo.toString());
+    await _storage.write(
+      key: _keyLocalSweating,
+      value: terlemeEgilimi == 'Evet' ? 'Evet' : 'Hayır',
+    );
+  }
+
+  Future<Map<String, String?>> getLocalPhysicalPreferences() async {
+    final h = await _storage.read(key: _keyLocalHeight);
+    final w = await _storage.read(key: _keyLocalWeight);
+    final s = await _storage.read(key: _keyLocalSweating);
+    return {
+      'boy': h,
+      'kilo': w,
+      'terleme_egilimi': s,
+    };
   }
 }
