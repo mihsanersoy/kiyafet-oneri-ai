@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
-from database import EmailOTP, User, UserCustomRoutine, UserRoutine, UserScenario, get_db, init_db
+from database import EmailOTP, User, UserConsent, UserCustomRoutine, UserRoutine, UserScenario, get_db, init_db
 from security import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     create_access_token,
@@ -274,6 +274,19 @@ class RegisterRequest(BaseModel):
     )
     full_name: str = Field(..., min_length=2, max_length=120, examples=["Mehmet İhsan Öztürk"])
     phone_number: str = Field(..., examples=["+905551234567"], description="Uluslararası E.164 veya 10-15 haneli telefon")
+    kvkk_notice_accepted: Optional[bool] = Field(
+        default=True,
+        description="KVKK Aydınlatma Metni okundu beyanı",
+    )
+    ai_processing_consent: Optional[bool] = Field(
+        default=True,
+        description="Boy, kilo, terleme eğilimi, konum ve geçmiş senaryoların kombin önerisi üretmek amacıyla işlenmesine ve Google Gemini yapay zeka servisine aktarılmasına ilişkin açık rıza",
+    )
+    consent_text_version: Optional[str] = Field(
+        default="1.0.0",
+        max_length=32,
+        description="Onaylanan yasal metin sürümü",
+    )
 
     @field_validator("email")
     @classmethod
@@ -356,6 +369,54 @@ class RegisterOTPResponse(BaseModel):
     email: str
     verification_required: bool = True
     expires_in_minutes: int = 15
+
+
+CURRENT_LEGAL_TEXT_VERSION = "1.0.0"
+CONSENT_PURPOSE_KVKK_NOTICE = "kvkk_notice_ack"
+CONSENT_PURPOSE_AI_PROCESSING = "ai_thermal_processing"
+
+
+class ConsentItemOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    purpose: str
+    granted: bool
+    text_version: str
+    created_at: datetime
+
+
+class ConsentUpdateRequest(BaseModel):
+    kvkk_notice_ack: bool = Field(
+        default=True,
+        description="KVKK Aydınlatma Metni'ni okudum beyanı",
+    )
+    ai_thermal_processing: bool = Field(
+        ...,
+        description="Fiziksel profil, konum ve senaryoların kombin önerisi için işlenmesi ve Google Gemini servisine aktarılması açık rızası",
+    )
+    text_version: str = Field(
+        default=CURRENT_LEGAL_TEXT_VERSION,
+        min_length=1,
+        max_length=32,
+        description="Onaylanan yasal metin sürümü",
+    )
+
+    @field_validator("text_version")
+    @classmethod
+    def sanitize_text_version(cls, v: str) -> str:
+        cleaned = _XSS_DANGEROUS_CHARS.sub("", (v or "").strip())[:32]
+        return cleaned or CURRENT_LEGAL_TEXT_VERSION
+
+
+class ConsentStatusResponse(BaseModel):
+    user_id: str
+    current_text_version: str = CURRENT_LEGAL_TEXT_VERSION
+    requires_consent_prompt: bool
+    kvkk_notice_ack: bool
+    ai_thermal_processing: bool
+    effect_note: str
+    history: List[ConsentItemOut] = []
 
 
 class RefreshTokenRequest(BaseModel):
@@ -1265,6 +1326,7 @@ async def generate_ai_recommendation(
     yerel_saat: Optional[str] = None,
     gun_dilimi: Optional[str] = None,
     hava_durumu_etiketi: Optional[str] = None,
+    allow_external_ai: bool = True,
 ) -> str:
     load_dotenv(override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -1296,7 +1358,7 @@ async def generate_ai_recommendation(
         is_day=is_day,
     )
 
-    if not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ":
+    if not allow_external_ai or not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ":
         return _build_local_fallback_recommendation(
             resolved_location=resolved_location,
             feels_like=feels_like,
@@ -1544,6 +1606,114 @@ def _issue_email_otp(db: Session, user: User) -> tuple[str, bool]:
     return otp_code, sent_real_mail
 
 
+def _record_user_consents(
+    db: Session,
+    user_id: str,
+    kvkk_notice_ack: bool,
+    ai_thermal_processing: bool,
+    text_version: str = CURRENT_LEGAL_TEXT_VERSION,
+) -> None:
+    """
+    Kullanıcının KVKK Aydınlatma Metni okundu beyanını ve Google Gemini AI veri aktarımı
+    açık rızasını user_consents tablosuna zaman damgalı olarak kaydeder.
+    """
+    safe_ver = _XSS_DANGEROUS_CHARS.sub("", (text_version or CURRENT_LEGAL_TEXT_VERSION).strip())[:32] or CURRENT_LEGAL_TEXT_VERSION
+    now_dt = datetime.utcnow()
+
+    for purpose_key, granted_val in (
+        (CONSENT_PURPOSE_KVKK_NOTICE, bool(kvkk_notice_ack)),
+        (CONSENT_PURPOSE_AI_PROCESSING, bool(ai_thermal_processing)),
+    ):
+        db.add(
+            UserConsent(
+                user_id=user_id,
+                purpose=purpose_key,
+                granted=granted_val,
+                text_version=safe_ver,
+                created_at=now_dt,
+            )
+        )
+    db.commit()
+
+
+def _get_user_consent_status(db: Session, user_id: str) -> ConsentStatusResponse:
+    """
+    Kullanıcının en güncel rıza kayıtlarını sorgular.
+    Mevcut (eski) bir kullanıcının güncel metin sürümü için henüz kaydı yoksa
+    requires_consent_prompt=True döner (kullanıcıyı kilitlemeden onay ekranı gösterilir).
+    """
+    rows = (
+        db.query(UserConsent)
+        .filter(UserConsent.user_id == user_id)
+        .order_by(UserConsent.id.desc())
+        .limit(30)
+        .all()
+    )
+
+    latest_by_purpose: dict[str, UserConsent] = {}
+    for r in rows:
+        if r.purpose not in latest_by_purpose:
+            latest_by_purpose[r.purpose] = r
+
+    kvkk_row = latest_by_purpose.get(CONSENT_PURPOSE_KVKK_NOTICE)
+    ai_row = latest_by_purpose.get(CONSENT_PURPOSE_AI_PROCESSING)
+
+    has_current_kvkk = (
+        kvkk_row is not None
+        and kvkk_row.granted
+        and kvkk_row.text_version == CURRENT_LEGAL_TEXT_VERSION
+    )
+    has_any_ai_record = ai_row is not None
+    requires_prompt = not (has_current_kvkk and has_any_ai_record)
+
+    kvkk_ack_val = bool(kvkk_row.granted) if kvkk_row is not None else False
+    ai_consent_val = bool(ai_row.granted) if ai_row is not None else False
+
+    if ai_consent_val:
+        note = (
+            "Açık rızanız aktif: Boy, kilo, terleme eğilimi, konum ve geçmiş senaryo verileriniz "
+            "kişiselleştirilmiş kombin ve seyahat valizi önerisi üretmek için Google Gemini yapay zeka servisiyle işlenmektedir."
+        )
+    else:
+        note = (
+            "Açık rızanız geri çekilmiş/kapalı: Hesabınız ve hava durumu özellikleri çalışmaya devam eder; "
+            "ancak boy, kilo, terleme eğilimi ve senaryo verileriniz yurt dışındaki Google Gemini servisine AKTARILMAZ. "
+            "Öneriler yalnızca sunucu üzerindeki yerel kurallarla üretilir."
+        )
+
+    return ConsentStatusResponse(
+        user_id=user_id,
+        current_text_version=CURRENT_LEGAL_TEXT_VERSION,
+        requires_consent_prompt=requires_prompt,
+        kvkk_notice_ack=kvkk_ack_val,
+        ai_thermal_processing=ai_consent_val,
+        effect_note=note,
+        history=[ConsentItemOut.model_validate(r) for r in rows[:10]],
+    )
+
+
+def _has_active_ai_consent(db: Session, user: Optional[User]) -> bool:
+    """
+    Giriş yapmış kullanıcının Google Gemini AI veri aktarımı için açık rızasını kontrol eder.
+    - Kullanıcı açık rızasını geri çekmişse (granted=False) False döner ve veriler Gemini'ye gönderilmez.
+    - Henüz rıza tablosunda kaydı olmayan mevcut kullanıcılar kilitlenmez (varsayılan True, ilk girişte onay sorulur).
+    """
+    if user is None:
+        return True
+    latest_ai = (
+        db.query(UserConsent)
+        .filter(
+            UserConsent.user_id == user.id,
+            UserConsent.purpose == CONSENT_PURPOSE_AI_PROCESSING,
+        )
+        .order_by(UserConsent.id.desc())
+        .first()
+    )
+    if latest_ai is None:
+        return True
+    return bool(latest_ai.granted)
+
+
 # ==========================================
 # 1. KİMLİK DOĞRULAMA & HESAP YÖNETİMİ (/auth/*)
 # ==========================================
@@ -1566,6 +1736,12 @@ def register_user(
     """
     rate_limiter.check(request, bucket="auth_register", max_requests=5, window_seconds=60)
 
+    if payload.kvkk_notice_accepted is False:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Kayıt işlemini tamamlamak için KVKK Aydınlatma Metni'ni okuduğunuzu onaylamalısınız.",
+        )
+
     existing = db.query(User).filter(User.email == payload.email).first()
     if existing:
         if existing.is_verified:
@@ -1579,6 +1755,13 @@ def register_user(
         existing.phone_number = encrypt_pii(payload.phone_number)
         existing.is_active = True
         db.commit()
+        _record_user_consents(
+            db=db,
+            user_id=existing.id,
+            kvkk_notice_ack=bool(payload.kvkk_notice_accepted),
+            ai_thermal_processing=bool(payload.ai_processing_consent),
+            text_version=payload.consent_text_version or CURRENT_LEGAL_TEXT_VERSION,
+        )
         otp_code, sent_real_mail = _issue_email_otp(db, existing)
         msg_text = (
             "Kayıt bilgileriniz güncellendi. E-postanıza gönderilen 6 haneli OTP kodunu doğrulayın."
@@ -1618,6 +1801,14 @@ def register_user(
     db.add(default_routine)
     db.commit()
     db.refresh(new_user)
+
+    _record_user_consents(
+        db=db,
+        user_id=new_user.id,
+        kvkk_notice_ack=bool(payload.kvkk_notice_accepted),
+        ai_thermal_processing=bool(payload.ai_processing_consent),
+        text_version=payload.consent_text_version or CURRENT_LEGAL_TEXT_VERSION,
+    )
 
     otp_code, sent_real_mail = _issue_email_otp(db, new_user)
     msg_text = (
@@ -1975,6 +2166,7 @@ def delete_and_anonymize_account(
 
     deleted_user_id = current_user.id
     db.query(EmailOTP).filter(EmailOTP.user_id == deleted_user_id).delete()
+    db.query(UserConsent).filter(UserConsent.user_id == deleted_user_id).delete()
     db.query(UserScenario).filter(UserScenario.user_id == deleted_user_id).delete()
     db.query(UserRoutine).filter(UserRoutine.user_id == deleted_user_id).delete()
     db.query(UserCustomRoutine).filter(UserCustomRoutine.user_id == deleted_user_id).delete()
@@ -1988,6 +2180,60 @@ def delete_and_anonymize_account(
         "durum": "silindi",
         "mesaj": "Hesabınız ve tüm ilişkili verileriniz veritabanından kalıcı olarak tamamen silindi.",
     }
+
+
+@app.get(
+    "/consents/me",
+    response_model=ConsentStatusResponse,
+    tags=["Kimlik Doğrulama (Auth) & KVKK Rıza Yönetimi"],
+)
+def get_my_consents(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Giriş yapmış kullanıcının KVKK Aydınlatma Metni okundu beyanını ve
+    Google Gemini yapay zeka veri aktarımı açık rıza durumunu döner.
+    """
+    rate_limiter.check(request, bucket="consents_read", max_requests=60, window_seconds=60)
+    return _get_user_consent_status(db=db, user_id=current_user.id)
+
+
+@app.post(
+    "/consents/me",
+    response_model=ConsentStatusResponse,
+    tags=["Kimlik Doğrulama (Auth) & KVKK Rıza Yönetimi"],
+)
+def update_my_consents(
+    payload: ConsentUpdateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Kullanıcının KVKK Aydınlatma Metni beyanını ve Google Gemini AI açık rızasını
+    kaydeder veya geri çeker (user_consents tablosuna zaman damgalı kayıt ekler).
+    """
+    rate_limiter.check(request, bucket="consents_write", max_requests=20, window_seconds=60)
+    if not payload.kvkk_notice_ack:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="KVKK Aydınlatma Metni'ni okuduğunuzu onaylamalısınız.",
+        )
+
+    _record_user_consents(
+        db=db,
+        user_id=current_user.id,
+        kvkk_notice_ack=payload.kvkk_notice_ack,
+        ai_thermal_processing=payload.ai_thermal_processing,
+        text_version=payload.text_version,
+    )
+    security_logger.info(
+        f"[CONSENT] Rıza durumu güncellendi -> user_id={current_user.id} | "
+        f"ai_thermal_processing={payload.ai_thermal_processing} | ver={payload.text_version}"
+    )
+    return _get_user_consent_status(db=db, user_id=current_user.id)
 
 
 # ==========================================
@@ -2219,6 +2465,7 @@ async def create_custom_routine(
             yerel_saat=weather.get("yerel_saat"),
             gun_dilimi=weather.get("gun_dilimi"),
             hava_durumu_etiketi=weather.get("hava_durumu_etiketi"),
+            allow_external_ai=_has_active_ai_consent(db, current_user),
         )
         ai_short_summary = _shorten_to_3_4_sentences(full_ai_text)
     except Exception:
@@ -2567,6 +2814,7 @@ async def get_recommendation(
         yerel_saat=weather.get("yerel_saat"),
         gun_dilimi=weather.get("gun_dilimi"),
         hava_durumu_etiketi=etiket_val,
+        allow_external_ai=_has_active_ai_consent(db, current_user),
     )
 
     return RecommendationResponse(
@@ -3171,6 +3419,7 @@ async def generate_travel_ai_recommendation(
     vke: float,
     terleme_egilimi: Union[str, bool],
     past_scenarios: List[str],
+    allow_external_ai: bool = True,
 ) -> str:
     """
     Çok günlük seyahat valizi için ayrı sistem talimatı (TRAVEL_SYSTEM_INSTRUCTION) ve
@@ -3187,7 +3436,7 @@ async def generate_travel_ai_recommendation(
 
     load_dotenv(override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ" or not day_forecasts:
+    if not allow_external_ai or not api_key or api_key == "BURAYA_GEMINI_API_ANAHTARINI_YAZ" or not day_forecasts:
         return _build_local_travel_fallback_recommendation(
             resolved_city=resolved_city,
             day_forecasts=day_forecasts,
@@ -3505,6 +3754,7 @@ async def create_travel_packing_recommendation(
         vke=vke,
         terleme_egilimi=payload.terleme_egilimi,
         past_scenarios=past_scenarios,
+        allow_external_ai=_has_active_ai_consent(db, current_user),
     )
 
     actual_end_date = day_forecasts[-1].tarih if day_forecasts else effective_end_d.isoformat()

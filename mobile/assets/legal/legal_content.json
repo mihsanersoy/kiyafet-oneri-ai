@@ -1,0 +1,146 @@
+{
+  "_developer_note": "[HUKUKİ İNCELEME GEREKLİ] Bu dosya hem Flutter mobil uygulaması hem de Next.js web uygulaması için TEKİL KAYNAK (Single Source of Truth) olarak kullanılır. Metinler yalnızca kodun gerçekte yaptığı veri işleme akışına göre hazırlanmış teknik bir taslaktır; ticari yayından önce hukukçu incelemesi gerektirir.",
+  "config": {
+    "DESTEK_EPOSTA": "destek@ornek.mail.tr",
+    "VERI_SORUMLUSU_ADI": "Mehmet İhsan Ersoy (Bireysel Geliştirici - Türkiye)",
+    "VERI_SORUMLUSU_ILETISIM": "Türkiye — E-posta: destek@ornek.mail.tr [DOLDURULACAK: Açık Tebligat Adresi]",
+    "SUNUCU_BOLGESI": "Render.com (ABD / AB Bulut Sunucusu) & Neon.tech PostgreSQL (Yurt Dışı Bulut Veritabanı)",
+    "SAKLAMA_SURESI": "Hesap aktif olduğu sürece (kullanıcı hesabını kalıcı olarak silene kadar)",
+    "SON_GUNCELLEME_TARIHI": "29 Kasım 2026",
+    "METIN_SURUMU": "1.0.0",
+    "GITHUB_ISSUES_URL": "https://github.com/mihsanersoy/kiyafet-oneri-ai/issues",
+    "APP_VERSION": "1.7.0",
+    "APP_BUILD_NUMBER": "7",
+    "BRAND_STATUS_NOTE": "OptiWear proje ve test aşamasında kullanılan tescilsiz uygulama adıdır; ileride değiştirilebilir."
+  },
+  "consent_texts": {
+    "kvkk_checkbox_label": "KVKK Aydınlatma Metni'ni ve Gizlilik Politikası'nı okudum, anladım.",
+    "ai_checkbox_label": "Boy, kilo, terleme eğilimi, konum (şehir/ilçe) ve geçmiş giyim senaryosu verilerimin kişiselleştirilmiş kombin/valiz önerisi üretilmesi amacıyla işlenmesine ve yurt dışında bulunan Google Gemini yapay zeka servisine aktarılmasına açık rıza veriyorum.",
+    "withdrawal_effect_notice": "Bu açık rızayı istediğiniz zaman Profilim > Yardım ve Yasal > Açık Rıza ve Veri Tercihlerim ekranından geri çekebilirsiniz. Rızanızı geri çektiğinizde hesabınız kapanmaz; ancak fiziksel profiliniz ve senaryolarınız Google Gemini servisine aktarılmaz, kombin ve valiz önerileri yalnızca sunucu üzerindeki yerel kurallarla üretilir."
+  },
+  "privacy_policy": {
+    "title": "Gizlilik Politikası",
+    "sections": [
+      {
+        "heading": "1. Kapsam ve Veri Sorumlusu",
+        "body": "Bu Gizlilik Politikası, OptiWear mobil uygulaması ve web arayüzü tarafından işlenen kişisel verilerin hangi amaçlarla toplandığını, nasıl korunduğunu ve hangi dış servislerle paylaşıldığını açıklar.\n\nVeri Sorumlusu: {{VERI_SORUMLUSU_ADI}}\nİletişim: {{VERI_SORUMLUSU_ILETISIM}}\nDestek E-postası: {{DESTEK_EPOSTA}}\nMetin Sürümü: {{METIN_SURUMU}} (Son Güncelleme: {{SON_GUNCELLEME_TARIHI}})"
+      },
+      {
+        "heading": "2. Toplanan Veriler ve Saklama Biçimi",
+        "body": "OptiWear, kod tabanındaki gerçek işleyişe göre yalnızca aşağıdaki verileri toplar ve işler:\n\n• Kimlik ve İletişim Bilgileri: Ad-soyad, e-posta adresi ve telefon numarası. Telefon numaranız veritabanına açık metin olarak kaydedilmez; PII_ENCRYPTION_KEY kullanılarak Fernet (AES-128-CBC + HMAC-SHA256) ile şifrelenerek saklanır ve uygulama ekranlarında maskelenmiş (+905******45) biçimde gösterilir.\n• Güvenlik ve Oturum Bilgileri: Şifreniz açık metin olarak saklanmaz; Argon2id veya Scrypt algoritmasıyla tuzlanarak (salted hash) özetlenir. Oturum yönetimi için HS256 imzalı JWT Access Token (15 dakika süreli) ve Refresh Token (7 gün süreli) kullanılır. Kayıt doğrulaması için 15 dakika geçerli 6 haneli OTP kodu üretilir.\n• Fiziksel Profil ve Terleme Tercihi: Boy (cm), kilo (kg), bu değerlerden hesaplanan Vücut Kitle Endeksi (VKE) ve 'Soğukta hareket edince çabuk terler misin?' ('Evet'/'Hayır') tercihi.\n• Konum Bilgisi: Seçtiğiniz ülke, il, ilçe adı ve enlem/boylam koordinatları. Web sürümünde 'Konumumu Bul' butonunu kullandığınızda tarayıcı GPS koordinatları veya GPS yoksa IP tabanlı yaklaşık şehir bilgisi kullanılır.\n• Termal Hafıza (Senaryolar) ve Rutinler: Kendi yazdığınız geçmiş giyim deneyimleri ('12 derecede montla terledim' vb.), günlük uyanma saatiniz, özel rutin başlıklarınız, bildirim saatleriniz ve açık rıza tercih kayıtlarınız (`user_consents`).\n• İsteğe Bağlı Profil Fotoğrafı: Galeriden seçmeniz halinde cihazda küçültülerek Base64 formatında profil kaydınızda tutulur."
+      },
+      {
+        "heading": "3. Verilerin Aktarıldığı Dış Servisler",
+        "body": "Hava durumu ve yapay zeka önerilerinin üretilebilmesi için aşağıdaki üçüncü taraf servislerle yalnızca ilgili teknik veriler paylaşılır:\n\n• Google Gemini API (Google LLC - Yurt Dışı): Açık rıza vermeniz halinde; boyunuz, kilonuz, VKE değeriniz, terleme eğiliminiz, seçtiğiniz şehir/ilçe adı, hava durumu verileri ve yazdığınız geçmiş senaryo cümleleri kombin ve seyahat valizi önerisi oluşturmak üzere Google Gemini API'ye gönderilir. Adınız, e-posta adresiniz, telefon numaranız ve şifreniz Google Gemini'ye GÖNDERİLMEZ.\n• Open-Meteo API: Seçtiğiniz şehir/ilçe adı veya enlem/boylam koordinatları gönderilerek anlık ve 16 günlük hava durumu tahmini alınır.\n• MET Norway (api.met.no) ve OpenWeatherMap: Open-Meteo servisine ulaşılamadığında yedek hava durumu kaynağı olarak yalnızca enlem ve boylam koordinatları gönderilir.\n• OpenStreetMap Nominatim: Konum arama kutusunda yazdığınız şehir veya ilçe metni koordinat çözümlemesi için gönderilir.\n• Bulut Barındırma ve Veritabanı: Uygulama sunucusu ve PostgreSQL veritabanı {{SUNUCU_BOLGESI}} üzerinde barındırılmaktadır.\n• E-Posta (SMTP) Servisi: Sunucuda SMTP yapılandırılmışsa 6 haneli doğrulama kodunu iletmek için e-posta adresiniz ve adınız kullanılır (test ortamında SMTP kapalıysa kod doğrudan kayıt ekranında gösterilir)."
+      },
+      {
+        "heading": "4. Çerezler (Cookies) ve Cihaz İçi Yerel Depolama",
+        "body": "OptiWear reklam, analitik veya üçüncü taraf takip çerezi KULLANMAZ.\n\n• Mobil Uygulamada: Oturum belirteçleri (JWT), boy/kilo/terleme tercihleri ve tanıtım eğitimi durumu cihazın güvenli depolama alanında (flutter_secure_storage / Android EncryptedSharedPreferences) saklanır.\n• Web Arayüzünde: Tarayıcınızın localStorage alanında yalnızca 'thermal_advisor_scenarios' anahtarıyla geçmiş senaryo listenizin yerel yedeği tutulur."
+      },
+      {
+        "heading": "5. Veri Saklama Süresi, Hesap Dondurma ve Kalıcı Silme",
+        "body": "Verileriniz {{SAKLAMA_SURESI}} saklanır.\n\n• Hesabı Dondurma (Geçici Pasife Alma): Hesap Ayarları ekranından şifrenizle hesabınızı dondurduğunuzda hesabınız pasife alınır (is_active=false) ve tüm cihazlardaki açık oturumlarınız anında sonlandırılır.\n• Hesabı Kalıcı Silme (Hard-Delete): Hesap Ayarları ekranından 'Hesabı Kalıcı Sil' işlemini onayladığınızda; kullanıcı kaydınız, şifreli telefon numaranız, tüm geçmiş senaryolarınız, rutinleriniz, OTP kodlarınız ve rıza kayıtlarınız veritabanından fiziksel ve geri döndürülemez biçimde silinir."
+      }
+    ]
+  },
+  "kvkk_notice": {
+    "title": "KVKK Aydınlatma Metni",
+    "sections": [
+      {
+        "heading": "1. Veri Sorumlusunun Kimliği",
+        "body": "6698 sayılı Kişisel Verilerin Korunması Kanunu ('KVKK') uyarınca kişisel verileriniz, veri sorumlusu sıfatıyla {{VERI_SORUMLUSU_ADI}} ({{VERI_SORUMLUSU_ILETISIM}}) tarafından aşağıda açıklanan kapsamda işlenmektedir."
+      },
+      {
+        "heading": "2. İşlenen Kişisel Veriler ve İşleme Amaçları",
+        "body": "• Kimlik ve İletişim Verileri (Ad-soyad, e-posta, Fernet ile şifrelenmiş telefon numarası): Kullanıcı hesabının oluşturulması, 6 haneli OTP ile hesap doğrulaması ve hesap güvenliğinin sağlanması.\n• İşlem Güvenliği Verileri (Argon2id/Scrypt şifre özeti, JWT oturum belirteçleri, hız sınırlandırma için geçici IP bilgisi): Yetkisiz erişimlerin ve deneme-yanılma (brute-force) saldırılarının önlenmesi.\n• Fiziksel Profil, Konum ve Termal Hafıza Verileri (Boy, kilo, terleme eğilimi, seçilen şehir/ilçe koordinatları, geçmiş giyim senaryoları, günlük rutin saatleri): Bulunduğunuz konumun hava durumuna ve kişisel termal profilinize uygun kıyafet, ekipman, sabah rutini ve 16 günlük seyahat valizi önerilerinin üretilmesi."
+      },
+      {
+        "heading": "3. Hukuki Sebepler ve Açık Rıza Ayrımı",
+        "body": "• Hesap oluşturma, kimlik doğrulama, yerel hava durumu sorgulama ve rutin bildirimlerinin yönetimi; bir sözleşmenin kurulması veya ifasıyla doğrudan doğruya ilgili olması (KVKK md. 5/2-c) ve veri sorumlusunun meşru menfaati (KVKK md. 5/2-f) hukuki sebeplerine dayanır.\n• Boy, kilo, terleme eğilimi, konum ve geçmiş senaryo verilerinizin kombin önerisi üretmek amacıyla yurt dışında bulunan Google Gemini yapay zeka servisine aktarılması ise tamamen sizin AÇIK RIZANIZA (KVKK md. 5/1 ve md. 9) dayanır. Açık rıza vermemeniz veya verdiğiniz rızayı sonradan geri çekmeniz halinde verileriniz Google Gemini'ye aktarılmaz; uygulama yerel öneri motoruyla çalışmaya devam eder."
+      },
+      {
+        "heading": "4. Kişisel Verilerin Aktarılması ve Yurt Dışı Aktarım",
+        "body": "Uygulamanın bulut sunucusu ve veritabanı altyapısı ({{SUNUCU_BOLGESI}}) yurt dışında barındırılmaktadır. Ayrıca hava durumu tahminleri için seçilen konum koordinatları Open-Meteo, MET Norway, OpenWeatherMap ve OpenStreetMap Nominatim servislerine; açık rızanızın bulunması halinde ise fiziksel profil ve senaryo verileriniz (kimlik ve iletişim bilgileriniz hariç tutularak) Google Gemini API servisine aktarılmaktadır."
+      },
+      {
+        "heading": "5. KVKK Madde 11 Kapsamındaki Haklarınız ve Başvuru",
+        "body": "KVKK'nın 11. maddesi uyarınca;\n• Kişisel verilerinizin işlenip işlenmediğini öğrenme ve işlenmişse bilgi talep etme,\n• İşleme amacını ve amacına uygun kullanılıp kullanılmadığını öğrenme,\n• Yurt içinde veya yurt dışında aktarıldığı üçüncü kişileri bilme,\n• Eksik veya yanlış işlenmişse düzeltilmesini (Profilim ekranından) ve silinmesini (Hesap Ayarları > Hesabı Kalıcı Sil ekranından anında veya başvuru yoluyla) isteme haklarına sahipsiniz.\n\nTaleplerinizi {{DESTEK_EPOSTA}} adresine e-posta göndererek iletebilirsiniz."
+      }
+    ]
+  },
+  "terms_of_use": {
+    "title": "Kullanım Koşulları",
+    "sections": [
+      {
+        "heading": "1. Hizmetin Tanımı ve Test Aşaması Bildirimi",
+        "body": "OptiWear; anlık ve günlük hava durumu verilerini, kullanıcının girdiği boy, kilo, terleme eğilimi ve geçmiş giyim senaryolarıyla birleştirerek günlük kombin ve seyahat valizi önerileri sunan bir yazılım uygulamasıdır. {{BRAND_STATUS_NOTE}}"
+      },
+      {
+        "heading": "2. Yapay Zeka ve Hava Durumu Sorumluluk Reddi (Önemli)",
+        "body": "• OptiWear tarafından sunulan kıyafet, katman, ayakkabı ve ekipman önerileri yapay zeka (Google Gemini) ve meteorolojik tahmin modelleri (Open-Meteo, MET Norway, OpenWeatherMap) kullanılarak otomatik üretilir.\n• Bu öneriler yalnızca günlük bilgi ve tavsiye niteliğindedir; TIBBİ TAVSİYE, SAĞLIK RİSKİ DEĞERLENDİRMESİ VEYA KESİN METEOROLOJİK UYARI YERİNE GEÇMEZ.\n• Hava tahminleri ve yapay zeka çıktıları yanılabilir veya ani hava değişimlerini gecikmeli yansıtabilir. Aşırı soğuk, fırtına, dolu veya doğa sporları gibi koşullarda nihai giyim ve güvenlik kararı tamamen kullanıcının kendi sorumluluğundadır."
+      },
+      {
+        "heading": "3. Kullanıcı Hesabı ve Güvenlik",
+        "body": "• Kullanıcı, kayıt sırasında girdiği bilgilerin doğruluğundan ve hesap şifresinin gizliliğinden sorumludur.\n• Uygulamanın güvenlik duvarını (Rate Limiter) aşmaya yönelik otomatik bot istekleri, tersine mühendislik veya servisi aksatıcı kullanımlar tespit edildiğinde ilgili IP veya hesap erişimi kısıtlanabilir."
+      },
+      {
+        "heading": "4. Hizmet Değişiklikleri ve Hesap Sonlandırma",
+        "body": "Kullanıcı dilediği zaman Hesap Ayarları ekranından hesabını geçici olarak dondurabilir veya tüm verileriyle birlikte kalıcı olarak silebilir. Geliştirici, test ve geliştirme sürecinde uygulama özelliklerinde, metin sürümlerinde veya sunucu altyapısında değişiklik yapma hakkını saklı tutar."
+      }
+    ]
+  },
+  "faqs": [
+    {
+      "question": "1. OptiWear ne işe yarar?",
+      "answer": "OptiWear, klasik hava durumu uygulamaları gibi yalnızca sıcaklığı göstermekle kalmaz; boyunuzu, kilonuzu, soğukta hareket edince çabuk terleyip terlemediğinizi, konumunuzun yerel saatini (gece/gündüz) ve geçmiş deneyimlerinizi birleştirerek o an ne giymeniz gerektiğini, hangi ayakkabı/ekipmanı almanız gerektiğini ve seyahate çıkarken bavulunuza ne koymanız gerektiğini söyler."
+    },
+    {
+      "question": "2. Kombin ve valiz önerileri nasıl üretiliyor?",
+      "answer": "Seçtiğiniz il/ilçenin anlık sıcaklığı, hissedilen sıcaklığı, rüzgar hızı, nemi, yağış miktarı, WMO hava olayı kodu ve yerel saati Open-Meteo (veya yedek MET Norway / OpenWeatherMap) servisinden çekilir. Bu veriler fiziksel profiliniz ve kaydettiğiniz geçmiş senaryolarla birleştirilerek açık rızanız varsa Google Gemini yapay zeka modeliyle, rızanız kapalıysa veya servis yoğunluğu varsa sunucu üzerindeki yerel kurallarla 4-5 cümlelik sade Türkçe öneriye dönüştürülür."
+    },
+    {
+      "question": "3. Boy, kilo ve 'çabuk terler misin?' sorusu neden soruluyor?",
+      "answer": "Aynı 10°C hava herkes için aynı hissettirmez. Soğukta yürürken çabuk terleyen bir kullanıcı kalın tek parça kazak giydiğinde terleyip rüzgarda üşüyebilir. 'Evet' seçtiğinizde OptiWear size pamuklu yerine nemi dışarı taşıyan iç kat ve kolay çıkarılıp giyilebilen fermuarlı üç katlı giyim önerir. 'Hayır' seçtiğinizde ise boy/kilo oranınız ne olursa olsun terlediğinizi varsaymaz, doğrudan sıcak tutacak rahat parçalar önerir."
+    },
+    {
+      "question": "4. Verilerim nerede saklanıyor ve kimlerle paylaşılıyor?",
+      "answer": "Hesap bilgileriniz, rutinleriniz ve senaryolarınız bulut PostgreSQL veritabanında (Neon.tech) ve Render.com sunucusunda saklanır; telefon numaranız Fernet (AES) ile şifrelenir, şifreniz Argon2id/Scrypt ile özetlenir. Öneri üretilirken yalnızca boy, kilo, terleme eğilimi, şehir adı, hava durumu ve senaryo cümleleriniz Google Gemini API'ye iletilir; adınız, e-postanız ve telefon numaranız yapay zeka servisine gönderilmez."
+    },
+    {
+      "question": "5. Yapay zeka veri aktarımı açık rızamı geri çekersem ne olur?",
+      "answer": "Profilim > Yardım ve Yasal > Açık Rıza ve Veri Tercihlerim ekranından Google Gemini aktarım rızanızı istediğiniz an kapatabilirsiniz. Rızayı kapattığınızda hesabınız kilitlenmez; hava durumu, rutinler ve senaryolarınız çalışmaya devam eder, kombin ve seyahat önerileriniz ise yurt dışındaki yapay zekaya veri gönderilmeden sunucudaki yerel kurallarla üretilir."
+    },
+    {
+      "question": "6. Hesabımı nasıl dondurabilir veya kalıcı olarak silebilirim?",
+      "answer": "Sağ üstteki profil ikonuna dokunup 'Hesap Ayarları' ekranına (veya Yardım ve Yasal > Hesabımı Sil bağlantısına) gidin. 'Hesabı Dondur' seçeneği hesabınızı pasife alır ve açık oturumları kapatır. 'Hesabı Kalıcı Sil (KVKK)' seçeneği ise şifrenizi doğruladıktan sonra hesabınızı, tüm senaryolarınızı, rutinlerinizi ve rıza kayıtlarınızı veritabanından fiziksel olarak tamamen siler."
+    },
+    {
+      "question": "7. Konum seçimi nasıl çalışıyor, GPS izni vermek zorunda mıyım?",
+      "answer": "Mobil uygulamada GPS izni vermeniz zorunlu değildir; uluslararası ve ilçe destekli arama kutusundan istediğiniz şehir veya ilçeyi (örn. 'Samsun Atakum', 'Tekkeköy', 'Berlin Mitte') yazarak seçebilirsiniz. Web sürümünde ise dilerseniz 'Konumumu Bul' butonuyla GPS/IP konumu kullanabilir, dilerseniz 81 il listesinden elle seçim yapabilirsiniz."
+    },
+    {
+      "question": "8. Rutin bildirimleri neden zamanında gelmiyor olabilir?",
+      "answer": "Android cihazlarda pil tasarrufu (Battery Optimization) açık olduğunda veya bildirim/alarm izinleri kısıtlandığında arka plan bildirimleri gecikebilir. Telefonunuzun Ayarlar > Uygulamalar > OptiWear bölümünden Bildirim izninin açık olduğundan ve Pil kullanımının 'Kısıtlanmamış' olarak seçildiğinden emin olun. Ayrıca ana ekrandaki 'Bildirimi Şimdi Test Et' butonuyla sesli bildirimi anında deneyebilirsiniz."
+    },
+    {
+      "question": "9. Termal Hafıza (Senaryo) nedir ve senaryolarımı nasıl silerim?",
+      "answer": "Termal Hafıza, geçmişte hangi havada ne giyip terlediğinizi veya üşüdüğünüzü yazdığınız kişisel öğrenme günlüğüdür (örn. '12°C yürüyüşte montla terledim'). Ana ekrandaki Termal Hafıza kartında çöp kutusu ikonuyla tek tek silebilir veya 'Senaryo Listesi' butonuna dokunup çoklu seçim yaparak istediğiniz senaryoları topluca silebilirsiniz."
+    },
+    {
+      "question": "10. Seyahat Valizi modu kaç güne kadar tahmin yapabiliyor?",
+      "answer": "Meteorolojik tahmin verileri bugünden itibaren en fazla 16 günlük pencereyi kapsar. Seyahat Valizi sekmesinde 1 ile 16 gün arasında herhangi bir tarih aralığı seçtiğinizde her günün hava tahmini, genel sıcaklık özeti, 'Bavula koy:' listesi ve yağışlı/farklı günleri gruplayan 'Dikkat edilecek günler:' notları üretilir."
+    },
+    {
+      "question": "11. Gece saatlerinde neden 'Güneşli' yerine 'Açık Gece' yazıyor?",
+      "answer": "OptiWear, aradığınız konumun gerçek yerel saatini ve gün dilimini (sabah, öğleden sonra, akşam, gece) hesaplar. Gece vakti gökyüzü açık olduğunda 'Güneşli' yerine 'Açık Gece' (veya 'Bulutlu Gece') gösterir, arka planı ay ve yıldız temasına geçirir ve güneş gözlüğü yerine gece serinliğine uygun giyim önerir."
+    },
+    {
+      "question": "12. Uygulamayı uzun süre sonra ilk açtığımda neden 30-40 saniye bekliyor?",
+      "answer": "Test aşamasında kullanılan bulut sunucusu (Render) belirli bir süre hiç istek gelmediğinde enerji tasarrufu için uyku moduna geçebilir. Uyuyan sunucuya gelen ilk istek sunucuyu uyandırırken 30-40 saniye sürebilir; sunucu uyandıktan sonraki tüm işlemler 1-2 saniye içinde yanıt verir."
+    },
+    {
+      "question": "13. Şifremi unuttum veya doğrulama kodum gelmedi, ne yapmalıyım?",
+      "answer": "Mevcut sürümde otomatik şifre sıfırlama bağlantısı bulunmamaktadır; şifrenizi unuttuysanız Destek / Bize Ulaşın ekranından geliştiriciyle iletişime geçebilirsiniz. Kayıt sırasındaki 6 haneli OTP doğrulama kodu ise test aşamasında e-posta gecikmesi yaşanmaması için doğrudan kayıt ekranındaki mavi bilgi kutusunda gösterilmektedir."
+    }
+  ]
+}

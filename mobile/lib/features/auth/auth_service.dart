@@ -13,6 +13,9 @@ class AuthService {
     required String password,
     required String fullName,
     required String phoneNumber,
+    bool kvkkNoticeAccepted = true,
+    bool aiProcessingConsent = true,
+    String consentTextVersion = '1.0.0',
   }) async {
     final res = await apiClient.dio.post(
       '/auth/register',
@@ -21,6 +24,9 @@ class AuthService {
         'password': password,
         'full_name': fullName.trim(),
         'phone_number': phoneNumber.trim(),
+        'kvkk_notice_accepted': kvkkNoticeAccepted,
+        'ai_processing_consent': aiProcessingConsent,
+        'consent_text_version': consentTextVersion,
       },
     );
 
@@ -126,6 +132,29 @@ class AuthService {
       data: {'password': password},
     );
     await storage.clearSession();
+  }
+
+  /// GET /consents/me
+  Future<Map<String, dynamic>> getMyConsents() async {
+    final res = await apiClient.dio.get('/consents/me');
+    return Map<String, dynamic>.from(res.data as Map);
+  }
+
+  /// POST /consents/me
+  Future<Map<String, dynamic>> updateMyConsents({
+    required bool kvkkNoticeAck,
+    required bool aiThermalProcessing,
+    String textVersion = '1.0.0',
+  }) async {
+    final res = await apiClient.dio.post(
+      '/consents/me',
+      data: {
+        'kvkk_notice_ack': kvkkNoticeAck,
+        'ai_thermal_processing': aiThermalProcessing,
+        'text_version': textVersion,
+      },
+    );
+    return Map<String, dynamic>.from(res.data as Map);
   }
 
   Future<void> logout() async {

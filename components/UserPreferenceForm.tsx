@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, FormEvent } from "react";
+import Link from "next/link";
 
 export type WeatherTheme =
   | "Güneşli"
@@ -1219,6 +1220,37 @@ export default function UserPreferenceForm() {
             </div>
           </div>
         )}
+
+        {/* Yardım ve Yasal Altbilgi (Footer) */}
+        <footer className="backdrop-blur-xl rounded-2xl bg-slate-950/65 border border-white/15 px-5 py-4 text-xs text-slate-300 shadow-lg space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="font-medium text-slate-200">
+              OptiWear v1.7.0 • Yardım ve Yasal Bilgilendirme
+            </span>
+            <nav className="flex flex-wrap items-center gap-3 text-sky-300 font-medium">
+              <Link href="/gizlilik" className="hover:text-sky-200 underline">
+                Gizlilik Politikası
+              </Link>
+              <Link href="/kvkk" className="hover:text-sky-200 underline">
+                KVKK Aydınlatma Metni
+              </Link>
+              <Link href="/kosullar" className="hover:text-sky-200 underline">
+                Kullanım Koşulları
+              </Link>
+              <Link href="/sss" className="hover:text-sky-200 underline">
+                SSS
+              </Link>
+              <Link href="/destek" className="hover:text-sky-200 underline">
+                Bize Ulaşın / Destek
+              </Link>
+            </nav>
+          </div>
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Sorumluluk Reddi: Öneriler yapay zeka (Google Gemini) ve meteorolojik
+            tahmin servisleri (Open-Meteo, MET Norway, OpenWeatherMap) ile
+            üretilir; tıbbi tavsiye yerine geçmez ve hata içerebilir.
+          </p>
+        </footer>
       </div>
     </>
   );

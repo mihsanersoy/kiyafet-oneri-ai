@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'core/background/weather_alert_worker.dart';
+import 'core/legal/legal_config.dart';
 import 'core/network/api_client.dart';
 import 'core/notifications/local_notification_service.dart';
 import 'core/storage/secure_storage_service.dart';
@@ -11,6 +12,7 @@ import 'core/theme/optiwear_theme.dart';
 import 'core/widgets/global_location_autocomplete.dart';
 import 'core/widgets/weather_animated_background.dart';
 import 'features/auth/auth_service.dart';
+import 'features/legal/help_and_legal_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/routine/routine_service.dart';
 import 'features/scenario/scenario_list_screen.dart';
@@ -57,6 +59,7 @@ class _OptiWearAppState extends State<OptiWearApp> {
 
   Future<void> _initBackgroundServicesSafely() async {
     try {
+      await LegalContentRepository.instance.ensureLoaded();
       await LocalNotificationService.instance.init();
       await WeatherAlertWorker.initializeAndSchedule();
     } catch (_) {}
@@ -245,6 +248,11 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _phoneError;
   String? _emailError;
   String? _passwordError;
+  String? _consentError;
+
+  // Kayıt sırasında önceden işaretli OLMAYAN birbirinden ayrı onay kutuları
+  bool _kvkkNoticeAccepted = false;
+  bool _aiProcessingConsent = false;
 
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
@@ -274,6 +282,7 @@ class _AuthScreenState extends State<AuthScreen> {
     String? phoneErr;
     String? emailErr;
     String? passErr;
+    String? consentErr;
 
     final email = _emailCtrl.text.trim();
     final pass = _passwordCtrl.text;
@@ -288,6 +297,10 @@ class _AuthScreenState extends State<AuthScreen> {
       if (!_phoneRegex.hasMatch(phone)) {
         phoneErr =
             'Telefon 10-15 rakam olmalıdır (Örn: +905551234567 veya 05551234567).';
+      }
+      if (!_kvkkNoticeAccepted) {
+        consentErr =
+            "Kayıt olabilmek için KVKK Aydınlatma Metni'ni okuduğunuzu onaylamalısınız.";
       }
     }
 
@@ -316,12 +329,14 @@ class _AuthScreenState extends State<AuthScreen> {
       _phoneError = phoneErr;
       _emailError = emailErr;
       _passwordError = passErr;
+      _consentError = consentErr;
     });
 
     return nameErr == null &&
         phoneErr == null &&
         emailErr == null &&
-        passErr == null;
+        passErr == null &&
+        consentErr == null;
   }
 
   String _extractError(Object err) {
@@ -365,6 +380,9 @@ class _AuthScreenState extends State<AuthScreen> {
           password: _passwordCtrl.text,
           fullName: _nameCtrl.text,
           phoneNumber: _phoneCtrl.text,
+          kvkkNoticeAccepted: _kvkkNoticeAccepted,
+          aiProcessingConsent: _aiProcessingConsent,
+          consentTextVersion: LegalConfig.METIN_SURUMU,
         );
         setState(() {
           _pendingEmail = (regRes['email'] ?? _emailCtrl.text.trim()).toString();
@@ -642,7 +660,88 @@ class _AuthScreenState extends State<AuthScreen> {
                           ),
                         ),
                       _buildInlineError(_passwordError, ow),
-                      const SizedBox(height: 24),
+                      if (!_isLogin) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ow.elevatedSurface
+                                .withOpacity(ow.isDark ? 0.65 : 0.72),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: _consentError != null
+                                  ? ow.danger
+                                  : ow.veinLight,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                value: _kvkkNoticeAccepted,
+                                onChanged: (val) {
+                                  setState(() {
+                                    _kvkkNoticeAccepted = val ?? false;
+                                    if (_kvkkNoticeAccepted) {
+                                      _consentError = null;
+                                    }
+                                  });
+                                },
+                                title: Text(
+                                  '${LegalContentRepository.instance.kvkkCheckboxLabel} (Zorunlu)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: ow.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              const Divider(height: 8),
+                              CheckboxListTile(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                value: _aiProcessingConsent,
+                                onChanged: (val) {
+                                  setState(() {
+                                    _aiProcessingConsent = val ?? false;
+                                  });
+                                },
+                                title: Text(
+                                  LegalContentRepository
+                                      .instance.aiCheckboxLabel,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.35,
+                                    color: ow.textPrimary,
+                                  ),
+                                ),
+                                subtitle: Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    'İsteğe bağlıdır: İşaretlemezseniz veya daha sonra Profilim ekranından geri çekerseniz verileriniz Google Gemini servisine aktarılmaz; öneriler sunucudaki yerel kurallarla üretilir.',
+                                    style: TextStyle(
+                                      fontSize: 10.8,
+                                      height: 1.3,
+                                      color: ow.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        _buildInlineError(_consentError, ow),
+                      ],
+                      const SizedBox(height: 18),
                       FilledButton(
                         onPressed: _loading ? null : _submit,
                         child: Text(
@@ -660,12 +759,56 @@ class _AuthScreenState extends State<AuthScreen> {
                           _phoneError = null;
                           _emailError = null;
                           _passwordError = null;
+                          _consentError = null;
                         }),
                         child: Text(
                           _isLogin
                               ? 'Hesabınız yok mu? Kayıt Olun'
                               : 'Zaten hesabınız var mı? Giriş Yapın',
                         ),
+                      ),
+                      const Divider(height: 16),
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 12,
+                        runSpacing: 4,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const LegalDocumentScreen(
+                                    docKey: 'privacy_policy',
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.privacy_tip_outlined,
+                              size: 15,
+                            ),
+                            label: const Text(
+                              'Gizlilik Politikası',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const LegalDocumentScreen(
+                                    docKey: 'kvkk_notice',
+                                  ),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.gavel_rounded, size: 15),
+                            label: const Text(
+                              'KVKK Aydınlatma Metni',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ],
@@ -813,6 +956,23 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
     );
     _syncDefaultLocationFromUser(widget.user);
     _loadAllRoutines();
+    _checkExistingUserConsentIfNeeded();
+  }
+
+  Future<void> _checkExistingUserConsentIfNeeded() async {
+    try {
+      final res = await widget.authService.getMyConsents();
+      if (mounted && res['requires_consent_prompt'] == true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            showExistingUserConsentSheet(
+              context: context,
+              authService: widget.authService,
+            );
+          }
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -1352,6 +1512,10 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
           initialWeight: double.tryParse(_weightCtrl.text) ?? 75.0,
           initialSweating: _sweating,
           wakeUpTime: _customTimeCtrl.text.trim(),
+          onAccountClosed: () {
+            Navigator.of(context).popUntil((route) => route.isFirst);
+            widget.onLogout();
+          },
         ),
       ),
     );
@@ -2460,6 +2624,40 @@ class _RoutineDashboardScreenState extends State<RoutineDashboardScreen> {
               ),
               onTap: _openAccountSettingsScreen,
             ),
+            ListTile(
+              leading: Icon(
+                Icons.help_outline_rounded,
+                color: ow.textPrimary,
+              ),
+              title: Text(
+                'Yardım ve Yasal',
+                style: TextStyle(color: ow.textPrimary),
+              ),
+              onTap: () {
+                Navigator.of(context).pop();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => HelpAndLegalScreen(
+                      authService: widget.authService,
+                      onOpenAccountSettings: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => AccountSettingsScreen(
+                              authService: widget.authService,
+                              onAccountClosed: () {
+                                Navigator.of(context)
+                                    .popUntil((route) => route.isFirst);
+                                widget.onLogout();
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
             const Divider(height: 24),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -2631,6 +2829,7 @@ class ProfileScreen extends StatefulWidget {
   final double initialWeight;
   final String initialSweating;
   final String wakeUpTime;
+  final VoidCallback? onAccountClosed;
 
   const ProfileScreen({
     super.key,
@@ -2642,6 +2841,7 @@ class ProfileScreen extends StatefulWidget {
     this.initialWeight = 75.0,
     this.initialSweating = 'Hayır',
     this.wakeUpTime = '07:30',
+    this.onAccountClosed,
   });
 
   @override
@@ -2965,6 +3165,63 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  const Divider(),
+                  Semantics(
+                    button: true,
+                    label: 'Yardım ve Yasal ekranını aç',
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        Icons.policy_outlined,
+                        color: ow.effectiveAccent,
+                      ),
+                      title: Text(
+                        'Yardım ve Yasal',
+                        style: TextStyle(
+                          color: ow.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        'SSS, Bize Ulaşın, Gizlilik Politikası, KVKK Aydınlatma Metni, Kullanım Koşulları, Açık Rıza Tercihlerim, Hakkında ve Hesabımı Sil.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: ow.textSecondary,
+                        ),
+                      ),
+                      trailing: Icon(
+                        Icons.chevron_right_rounded,
+                        color: ow.textSecondary,
+                      ),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => HelpAndLegalScreen(
+                              authService: widget.authService,
+                              onOpenAccountSettings: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                    builder: (_) => AccountSettingsScreen(
+                                      authService: widget.authService,
+                                      onAccountClosed: () {
+                                        if (widget.onAccountClosed != null) {
+                                          widget.onAccountClosed!();
+                                        } else {
+                                          Navigator.of(context).popUntil(
+                                            (route) => route.isFirst,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                   const Divider(),
                   Semantics(
                     button: true,

@@ -85,6 +85,11 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    consents = relationship(
+        "UserConsent",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:
         # PII Koruması: Loglarda telefon veya şifre özeti asla gösterilmez
@@ -195,6 +200,36 @@ class UserScenario(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     user = relationship("User", back_populates="scenarios")
+
+
+class UserConsent(Base):
+    """
+    Kullanıcı Açık Rıza ve Aydınlatma Metni Beyan Kayıtları Tablosu (user_consents)
+    Canlı PostgreSQL veritabanında mevcut tablolara sütun eklemeden create_all() ile
+    otomatik oluşturulması için bağımsız tablo olarak tasarlanmıştır.
+    - purpose:
+      * 'kvkk_notice_ack' -> KVKK Aydınlatma Metni okundu beyanı
+      * 'ai_thermal_processing' -> Boy, kilo, terleme eğilimi, konum ve senaryo verilerinin
+        öneri üretimi amacıyla işlenmesi ve Google Gemini API servisine aktarılması açık rızası
+    - granted: True (onay verildi) / False (geri çekildi)
+    - text_version: Onaylanan yasal metin sürümü (örn. '1.0.0')
+    """
+
+    __tablename__ = "user_consents"
+
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    purpose = Column(String(80), index=True, nullable=False)
+    granted = Column(Boolean, default=True, nullable=False)
+    text_version = Column(String(32), default="1.0.0", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    user = relationship("User", back_populates="consents")
 
 
 def _create_db_engine():

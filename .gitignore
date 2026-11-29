@@ -48,8 +48,9 @@ dist/
 downloads/
 eggs/
 .eggs/
-/lib/
 /lib64/
+!lib/
+!lib/**
 !mobile/lib/
 !mobile/lib/**
 parts/

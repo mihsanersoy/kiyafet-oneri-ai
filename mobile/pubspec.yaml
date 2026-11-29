@@ -26,3 +26,4 @@ flutter:
     - assets/images/logo.png
     - assets/sounds/routine_alert.mp3
     - assets/sounds/weather_shift_alert.mp3
+    - assets/legal/legal_content.json
